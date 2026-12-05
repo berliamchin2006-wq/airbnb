@@ -25,7 +25,7 @@
                 <option value="unpublish">Unpublish Selected</option>
                 <option value="adjust_price">Adjust Price (%)</option>
             </select>
-            <input name="pricePercent" type="number" class="form-control form-control-sm" style="width:120px" placeholder="+10 / -10 %" />
+            <input name="pricePercent" type="number" min="-50" max="100" step="0.5" class="form-control form-control-sm" style="width:120px" placeholder="+10 / -10 %" />
             <button type="submit" class="btn sn-btn-dark btn-sm">Apply to Selected</button>
         </div>
 
@@ -66,12 +66,18 @@
                             <td class="small">★ @(p.ReviewCount > 0 ? $"{p.AverageRating:0.0} ({p.ReviewCount})" : "New")</td>
                             <td>
                                 <span class="sn-status @(p.IsActive ? "sn-status-Verified" : "sn-status-Unverified")">
-                                    @(p.IsActive ? "Published" : "Hidden")
+                                    @(p.IsActive ? "Published" : "Draft")
                                 </span>
                             </td>
-                            <td class="text-end">
+                            <td class="text-end text-nowrap">
+                                <button type="submit"
+                                        formaction="@Url.Action("TogglePublish", "Property", new { id = p.Id })"
+                                        formnovalidate
+                                        class="btn btn-sm @(p.IsActive ? "sn-btn-ghost" : "sn-btn-primary")">
+                                    <i class="bi @(p.IsActive ? "bi-eye-slash" : "bi-rocket-takeoff") me-1" aria-hidden="true"></i>@(p.IsActive ? "Unpublish" : "Publish")
+                                </button>
                                 <a asp-action="Edit" asp-route-id="@p.Id" class="btn btn-sm sn-btn-ghost">Edit</a>
-                                <button type="submit" formaction="@Url.Action("Delete", "Property", new { id = p.Id })" class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete this listing?')">Delete</button>
+                                <button type="submit" formaction="@Url.Action("Delete", "Property", new { id = p.Id })" formnovalidate class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete this listing?')">Delete</button>
                             </td>
                         </tr>
                     }

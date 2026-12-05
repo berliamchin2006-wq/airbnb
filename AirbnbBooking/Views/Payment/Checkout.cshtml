@@ -50,23 +50,23 @@
                 <div id="secCard">
                     <div class="mb-3">
                         <label asp-for="CardHolderName" class="form-label small fw-semibold"></label>
-                        <input asp-for="CardHolderName" class="form-control" autocomplete="cc-name" />
+                        <input asp-for="CardHolderName" class="form-control" autocomplete="cc-name" data-val="true" data-val-required="Cardholder name is required for card payments." />
                         <span asp-validation-for="CardHolderName" class="text-danger small"></span>
                     </div>
                     <div class="mb-3">
                         <label asp-for="CardNumber" class="form-label small fw-semibold"></label>
-                        <input asp-for="CardNumber" class="form-control font-monospace" placeholder="4242 4242 4242 4242" autocomplete="cc-number" />
+                        <input asp-for="CardNumber" class="form-control font-monospace" placeholder="4242 4242 4242 4242" autocomplete="cc-number" data-val-required="Card number is required for card payments." />
                         <span asp-validation-for="CardNumber" class="text-danger small"></span>
                     </div>
                     <div class="row g-3">
                         <div class="col-6">
                             <label asp-for="CardExpiry" class="form-label small fw-semibold"></label>
-                            <input asp-for="CardExpiry" class="form-control font-monospace" placeholder="12/29" autocomplete="cc-exp" />
+                            <input asp-for="CardExpiry" class="form-control font-monospace" placeholder="12/29" autocomplete="cc-exp" data-val-required="Card expiry (MM/YY) is required." />
                             <span asp-validation-for="CardExpiry" class="text-danger small"></span>
                         </div>
                         <div class="col-6">
                             <label asp-for="CardCvv" class="form-label small fw-semibold"></label>
-                            <input asp-for="CardCvv" class="form-control font-monospace" placeholder="123" maxlength="4" autocomplete="cc-csc" />
+                            <input asp-for="CardCvv" class="form-control font-monospace" placeholder="123" maxlength="4" autocomplete="cc-csc" data-val="true" data-val-required="Card CVV is required." data-val-regex="CVV must be 3 or 4 digits." data-val-regex-pattern="^\d{3,4}$" />
                             <span asp-validation-for="CardCvv" class="text-danger small"></span>
                         </div>
                     </div>
@@ -79,7 +79,7 @@
                 <!-- FPX Online Banking Section -->
                 <div id="secFpx" class="d-none">
                     <label asp-for="FpxBank" class="form-label small fw-semibold">Select Malaysian FPX Bank</label>
-                    <select asp-for="FpxBank" class="form-select">
+                    <select asp-for="FpxBank" class="form-select" data-val="true" data-val-required="Please choose your FPX bank.">
                         <option value="">-- Choose Bank --</option>
                         <option value="Maybank2u">Maybank2u</option>
                         <option value="CIMB Clicks">CIMB Clicks</option>
@@ -93,8 +93,19 @@
                 <!-- TnG eWallet Section -->
                 <div id="secTng" class="d-none">
                     <label asp-for="WalletPhone" class="form-label small fw-semibold">Touch 'n Go Registered Mobile Number</label>
-                    <input asp-for="WalletPhone" class="form-control" placeholder="012-3456789" />
-                    <span asp-validation-for="WalletPhone" class="text-danger small"></span>
+                    <div class="sn-phone-row">
+                        <div class="sn-phone-country-wrap">
+                            <select asp-for="WalletPhoneCountry" class="form-select" data-phone-country-select aria-label="eWallet phone region">
+                                <option value="MY">MY (+60)</option>
+                                <option value="SG">SG (+65)</option>
+                                <option value="US">US (+1)</option>
+                            </select>
+                        </div>
+                        <input asp-for="WalletPhone" class="form-control" inputmode="tel" autocomplete="tel" placeholder="012-3456789 or +60 12-345 6789" data-val-required="Please enter your eWallet mobile number." data-phone-hint-target="walletPhoneHint" />
+                    </div>
+                    <div id="walletPhoneHint" class="form-text small">Malaysia (+60): e.g. 012-3456789, 011-22334455, or +60 12-345 6789</div>
+                    <span asp-validation-for="WalletPhoneCountry" class="text-danger small d-block"></span>
+                    <span asp-validation-for="WalletPhone" class="text-danger small d-block"></span>
                 </div>
 
                 <button type="submit" id="paySubmitBtn" class="btn sn-btn-primary w-100 py-2 mt-4 fs-6">
@@ -136,11 +147,23 @@
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
     <script>
+        function togglePanel(id, active) {
+            const panel = document.getElementById(id);
+            if (!panel) return;
+            panel.classList.toggle('d-none', !active);
+            panel.querySelectorAll('input, select, textarea').forEach(el => {
+                el.disabled = !active;
+                if (el.tagName === 'SELECT' && window.syncRoundedSelect) {
+                    window.syncRoundedSelect(el);
+                }
+            });
+        }
+
         function syncMethod() {
             const val = document.querySelector('.pay-method:checked')?.value;
-            document.getElementById('secCard').classList.toggle('d-none', val !== 'Credit / Debit Card');
-            document.getElementById('secFpx').classList.toggle('d-none', val !== 'FPX Online Banking');
-            document.getElementById('secTng').classList.toggle('d-none', val !== "Touch 'n Go eWallet");
+            togglePanel('secCard', val === 'Credit / Debit Card');
+            togglePanel('secFpx', val === 'FPX Online Banking');
+            togglePanel('secTng', val === "Touch 'n Go eWallet");
         }
         document.querySelectorAll('.pay-method').forEach(r => r.addEventListener('change', syncMethod));
         syncMethod();

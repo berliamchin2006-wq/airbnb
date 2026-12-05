@@ -41,7 +41,8 @@
 
             <div class="mb-4">
                 <label asp-for="ReviewPhoto" class="form-label small fw-semibold"></label>
-                <input asp-for="ReviewPhoto" type="file" accept="image/*" class="form-control form-control-sm" />
+                <input asp-for="ReviewPhoto" type="file" accept="image/jpeg,image/png,image/webp" class="form-control form-control-sm" />
+                <span asp-validation-for="ReviewPhoto" class="text-danger small d-block mt-1"></span>
             </div>
 
             <div class="d-flex gap-2">

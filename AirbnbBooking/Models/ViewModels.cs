@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using AirbnbBooking.Validation;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding.Validation;
 
 namespace AirbnbBooking.Models
 {
@@ -20,9 +21,14 @@ namespace AirbnbBooking.Models
         [Remote(action: "CheckEmailAvailable", controller: "Account", ErrorMessage = "This email is already registered.")]
         public string Email { get; set; } = "";
 
+        [Required(ErrorMessage = "Phone region is required.")]
+        [RegularExpression("^(MY|SG|US)$", ErrorMessage = "Choose Malaysia (+60), Singapore (+65), or US (+1).")]
+        [Display(Name = "Region")]
+        public string PhoneCountry { get; set; } = "MY";
+
         [Required(ErrorMessage = "Phone number is required.")]
-        [Phone(ErrorMessage = "Enter a valid phone number.")]
-        [StringLength(25, MinimumLength = 8)]
+        [CountryPhone(nameof(PhoneCountry))]
+        [StringLength(25, MinimumLength = 7)]
         [Display(Name = "Phone Number")]
         public string PhoneNumber { get; set; } = "";
 
@@ -56,7 +62,7 @@ namespace AirbnbBooking.Models
         [DataType(DataType.Password)]
         public string Password { get; set; } = "";
 
-        [Display(Name = "Keep me signed in (Rotating Token)")]
+        [Display(Name = "Keep me signed in on this device")]
         public bool RememberMe { get; set; } = true;
 
         [Required(ErrorMessage = "Please answer the anti-bot CAPTCHA.")]
@@ -79,8 +85,12 @@ namespace AirbnbBooking.Models
 
     public class ForgotPasswordViewModel
     {
-        [Required, EmailAddress]
+        [Required(ErrorMessage = "Email address is required."), EmailAddress(ErrorMessage = "Enter a valid email address.")]
         public string Email { get; set; } = "";
+
+        [Required(ErrorMessage = "Please solve the anti-bot CAPTCHA.")]
+        [Display(Name = "Security CAPTCHA")]
+        public string CaptchaAnswer { get; set; } = "";
     }
 
     public class ResetPasswordViewModel
@@ -116,7 +126,11 @@ namespace AirbnbBooking.Models
         [Display(Name = "Full Name")]
         public string FullName { get; set; } = "";
 
-        [Required, Phone, StringLength(25, MinimumLength = 8)]
+        [Required, RegularExpression("^(MY|SG|US)$", ErrorMessage = "Choose Malaysia (+60), Singapore (+65), or US (+1).")]
+        [Display(Name = "Region")]
+        public string PhoneCountry { get; set; } = "MY";
+
+        [Required, CountryPhone(nameof(PhoneCountry)), StringLength(25, MinimumLength = 7)]
         [Display(Name = "Phone Number")]
         public string PhoneNumber { get; set; } = "";
 
@@ -124,11 +138,13 @@ namespace AirbnbBooking.Models
         public string? Bio { get; set; }
 
         [Display(Name = "Upload Profile Photo")]
+        [ValidUploadFile(".jpg,.jpeg,.png,.webp", 8 * 1024 * 1024, ErrorMessage = "Only JPG, PNG, and WEBP images up to 8 MB are allowed.")]
         public IFormFile? ProfilePhotoFile { get; set; }
 
         public string? WebcamPhotoBase64 { get; set; }
 
         [Display(Name = "Identity Document (MyKad / Passport)")]
+        [ValidUploadFile(".jpg,.jpeg,.png,.webp", 8 * 1024 * 1024, ErrorMessage = "Only JPG, PNG, and WEBP images up to 8 MB are allowed.")]
         public IFormFile? IdDocumentFile { get; set; }
 
         // Host Payout Banking (Encrypted at Rest via AES-256)
@@ -146,6 +162,9 @@ namespace AirbnbBooking.Models
 
         [Display(Name = "Currency")]
         public string PreferredCurrency { get; set; } = "MYR";
+
+        [ValidateNever]
+        public ChangePasswordViewModel ChangePasswordForm { get; set; } = new();
     }
 
     public class ChangePasswordViewModel
@@ -158,6 +177,31 @@ namespace AirbnbBooking.Models
 
         [Required, DataType(DataType.Password), Compare(nameof(NewPassword), ErrorMessage = "Passwords do not match."), Display(Name = "Confirm New Password")]
         public string ConfirmNewPassword { get; set; } = "";
+    }
+
+    public class SessionDeviceItem
+    {
+        public int Id { get; set; }
+        public string FriendlyName { get; set; } = "";
+        public string Browser { get; set; } = "";
+        public string Os { get; set; } = "";
+        public string IconClass { get; set; } = "bi-laptop";
+        public string FriendlyLocation { get; set; } = "";
+        public string RawIp { get; set; } = "";
+        public string RawDeviceInfo { get; set; } = "";
+        public string TokenHashPrefix { get; set; } = "";
+        public DateTime CreatedAt { get; set; }
+        public DateTime ExpiresAt { get; set; }
+        public bool IsActive { get; set; }
+        public bool IsRotated { get; set; }
+        public bool IsCurrentDevice { get; set; }
+    }
+
+    public class SessionsPageViewModel
+    {
+        public List<SessionDeviceItem> ActiveDevices { get; set; } = [];
+        public List<SessionDeviceItem> PastActivity { get; set; } = [];
+        public int OtherActiveCount { get; set; }
     }
 
     // =========================================================================
@@ -206,6 +250,7 @@ namespace AirbnbBooking.Models
         public string Title { get; set; } = "";
 
         [Required]
+        [RegularExpression("^(Condominium|Villa|Townhouse|Chalet|Studio|Apartment|Bungalow)$", ErrorMessage = "Please select a valid property type.")]
         [Display(Name = "Property Type")]
         public string PropertyType { get; set; } = "Condominium";
 
@@ -251,7 +296,7 @@ namespace AirbnbBooking.Models
         [Required, Range(20, 50000), Display(Name = "Weekend Nightly Rate (RM)")]
         public decimal CustomWeekendRate { get; set; } = 240m;
 
-        [Required, Display(Name = "Cancellation Policy")]
+        [Required, RegularExpression("^(Flexible|Moderate|Strict)$", ErrorMessage = "Please select a valid cancellation policy."), Display(Name = "Cancellation Policy")]
         public string CancellationPolicy { get; set; } = "Flexible";
 
         [MaxLength(1200), Display(Name = "House Rules")]
@@ -261,13 +306,32 @@ namespace AirbnbBooking.Models
         public bool IsActive { get; set; } = true;
 
         public List<int> SelectedAmenityIds { get; set; } = [];
+        [ValidUploadFile(".jpg,.jpeg,.png,.webp", 8 * 1024 * 1024, ErrorMessage = "Only JPG, PNG, and WEBP images up to 8 MB each are allowed.")]
         public List<IFormFile>? Photos { get; set; }
         public int PrimaryPhotoIndex { get; set; } = 0;
 
         // Display helpers for Edit
+        [ValidateNever]
         public List<Amenity> AllAmenities { get; set; } = [];
+        [ValidateNever]
         public List<PropertyPhoto> ExistingPhotos { get; set; } = [];
+        [ValidateNever]
         public List<SeasonalRate> ExistingSeasonalRates { get; set; } = [];
+        [ValidateNever]
+        public SeasonalRateInputViewModel NewSeasonalRate { get; set; } = new();
+    }
+
+    public class BatchImportViewModel
+    {
+        [Required(ErrorMessage = "Please choose a valid .csv file to upload.")]
+        [ValidUploadFile(".csv", 2 * 1024 * 1024, ErrorMessage = "Only .csv files up to 2 MB are accepted for batch import.")]
+        [Display(Name = "Choose CSV File (.csv)")]
+        public IFormFile? CsvFile { get; set; }
+
+        [ValidateNever]
+        public List<string> RowErrors { get; set; } = [];
+
+        public int ImportedCount { get; set; }
     }
 
     public class SeasonalRateInputViewModel : IValidatableObject
@@ -281,7 +345,7 @@ namespace AirbnbBooking.Models
         [Required, DataType(DataType.Date), Display(Name = "Start Date")]
         public DateTime StartDate { get; set; } = DateTime.Today.AddDays(14);
 
-        [Required, DataType(DataType.Date), Display(Name = "End Date")]
+        [Required, DataType(DataType.Date), DateGreaterThan(nameof(StartDate), AllowEqual = true, ErrorMessage = "End date cannot be earlier than start date."), Display(Name = "End Date")]
         public DateTime EndDate { get; set; } = DateTime.Today.AddDays(20);
 
         [Required, Range(20, 50000), Display(Name = "Seasonal Nightly Rate (RM)")]
@@ -305,6 +369,7 @@ namespace AirbnbBooking.Models
         public double AvgAccuracy { get; set; }
         public double AvgCommunication { get; set; }
         public double AvgLocation { get; set; }
+        public HashSet<int> VotedReviewIds { get; set; } = [];
         public BookingCreateViewModel BookingForm { get; set; } = new();
     }
 
@@ -319,7 +384,7 @@ namespace AirbnbBooking.Models
         [Required, DataType(DataType.Date), FutureDate(AllowToday = true), Display(Name = "Check-In")]
         public DateTime CheckInDate { get; set; } = DateTime.Today.AddDays(3);
 
-        [Required, DataType(DataType.Date), DateGreaterThan(nameof(CheckInDate), ErrorMessage = "Check-out date must be after check-in date."), Display(Name = "Check-Out")]
+        [Required, DataType(DataType.Date), DateGreaterThan(nameof(CheckInDate), MaxDays = 60, ErrorMessage = "Check-out date must be after check-in date (max 60 nights)."), Display(Name = "Check-Out")]
         public DateTime CheckOutDate { get; set; } = DateTime.Today.AddDays(6);
 
         [Required, Range(1, 30), Display(Name = "Guests")]
@@ -365,13 +430,20 @@ namespace AirbnbBooking.Models
         public string? CardExpiry { get; set; }
 
         [Display(Name = "CVV")]
-        [RegularExpression(@"^\d{3,4}$", ErrorMessage = "CVV must be 3 or 4 digits.")]
+        [MaxLength(4)]
         public string? CardCvv { get; set; }
 
         [Display(Name = "FPX Bank")]
+        [MaxLength(35)]
         public string? FpxBank { get; set; }
 
+        [Display(Name = "eWallet Region")]
+        [RegularExpression("^(MY|SG|US)$", ErrorMessage = "Choose Malaysia (+60), Singapore (+65), or US (+1).")]
+        public string WalletPhoneCountry { get; set; } = "MY";
+
         [Display(Name = "eWallet Phone")]
+        [CountryPhone(nameof(WalletPhoneCountry), RequirePaymentMethod = "Touch 'n Go eWallet")]
+        [MaxLength(25)]
         public string? WalletPhone { get; set; }
 
         public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
@@ -386,16 +458,22 @@ namespace AirbnbBooking.Models
                     yield return new ValidationResult("Card expiry (MM/YY) is required.", [nameof(CardExpiry)]);
                 if (string.IsNullOrWhiteSpace(CardCvv))
                     yield return new ValidationResult("Card CVV is required.", [nameof(CardCvv)]);
+                else if (!System.Text.RegularExpressions.Regex.IsMatch(CardCvv.Trim(), @"^\d{3,4}$"))
+                    yield return new ValidationResult("CVV must be 3 or 4 digits.", [nameof(CardCvv)]);
             }
-            else if (PaymentMethod == "FPX Online Banking" && string.IsNullOrWhiteSpace(FpxBank))
+            else if (PaymentMethod == "FPX Online Banking")
             {
-                yield return new ValidationResult("Please choose your FPX bank.", [nameof(FpxBank)]);
+                if (string.IsNullOrWhiteSpace(FpxBank))
+                    yield return new ValidationResult("Please choose your FPX bank.", [nameof(FpxBank)]);
             }
-            else if (PaymentMethod == "Touch 'n Go eWallet" && string.IsNullOrWhiteSpace(WalletPhone))
+            else if (PaymentMethod == "Touch 'n Go eWallet")
             {
-                yield return new ValidationResult("Please enter your eWallet mobile number.", [nameof(WalletPhone)]);
+                if (string.IsNullOrWhiteSpace(WalletPhone))
+                    yield return new ValidationResult("Please enter your eWallet mobile number.", [nameof(WalletPhone)]);
+                else if (!CountryPhoneAttribute.IsValidForCountry(WalletPhone, WalletPhoneCountry, out string phoneErr))
+                    yield return new ValidationResult(phoneErr, [nameof(WalletPhone)]);
             }
-            else if (PaymentMethod != "Credit / Debit Card" && PaymentMethod != "FPX Online Banking" && PaymentMethod != "Touch 'n Go eWallet")
+            else
             {
                 yield return new ValidationResult("Invalid payment method selected.", [nameof(PaymentMethod)]);
             }
@@ -410,7 +488,7 @@ namespace AirbnbBooking.Models
         [Required]
         public int BookingId { get; set; }
 
-        [Required]
+        [Required, RegularExpression(@"^(Housekeeping|Extra Amenities|Air-Conditioning|Wi-Fi & Tech|Plumbing|Safety / Dispute)$", ErrorMessage = "Please select a valid category.")]
         public string Category { get; set; } = "Housekeeping";
 
         [Required, StringLength(150, MinimumLength = 4), Display(Name = "Issue Summary")]
@@ -419,11 +497,19 @@ namespace AirbnbBooking.Models
         [Required, StringLength(1500, MinimumLength = 10)]
         public string Description { get; set; } = "";
 
-        [Required]
+        [Required, RegularExpression("^(Low|Medium|High|Urgent)$", ErrorMessage = "Please select a valid priority.")]
         public string Priority { get; set; } = "Medium";
 
         [Display(Name = "Attach Photo Evidence (Optional)")]
+        [ValidUploadFile(".jpg,.jpeg,.png,.webp", 8 * 1024 * 1024, ErrorMessage = "Only JPG, PNG, and WEBP images up to 8 MB are allowed.")]
         public IFormFile? PhotoProofFile { get; set; }
+    }
+
+    public class ServiceRequestsPageViewModel
+    {
+        public List<ServiceRequest> Requests { get; set; } = [];
+        public List<Booking> GuestBookings { get; set; } = [];
+        public ServiceRequestCreateViewModel NewRequest { get; set; } = new();
     }
 
     // =========================================================================
@@ -451,6 +537,7 @@ namespace AirbnbBooking.Models
         public string Comment { get; set; } = "";
 
         [Display(Name = "Attach Stay Photo (Optional)")]
+        [ValidUploadFile(".jpg,.jpeg,.png,.webp", 8 * 1024 * 1024, ErrorMessage = "Only JPG, PNG, and WEBP images up to 8 MB are allowed.")]
         public IFormFile? ReviewPhoto { get; set; }
     }
 
@@ -524,32 +611,50 @@ namespace AirbnbBooking.Models
     // =========================================================================
     // MODULE 8: SECURITY & ADMIN VIEWMODELS
     // =========================================================================
-    public class PromoCodeFormViewModel
+    public class PromoCodeFormViewModel : IValidatableObject
     {
         public int Id { get; set; }
 
-        [Required, StringLength(30, MinimumLength = 3)]
-        [RegularExpression("^[A-Z0-9_-]+$", ErrorMessage = "Use uppercase letters, numbers, hyphens, or underscores.")]
+        [Required(ErrorMessage = "Promo code is required."), StringLength(30, MinimumLength = 3)]
+        [RegularExpression("^[A-Za-z0-9_-]+$", ErrorMessage = "Use letters, numbers, hyphens, or underscores.")]
+        [Display(Name = "Code (UPPERCASE)")]
         public string Code { get; set; } = "";
 
-        [Required, StringLength(150, MinimumLength = 4)]
+        [Required(ErrorMessage = "Description is required."), StringLength(150, MinimumLength = 4)]
         public string Description { get; set; } = "";
 
-        [Required]
+        [Required, RegularExpression("^(Percent|Fixed)$", ErrorMessage = "Discount type must be Percent or Fixed.")]
+        [Display(Name = "Type")]
         public string DiscountType { get; set; } = "Percent";
 
         [Required, Range(1, 5000)]
-        public decimal DiscountValue { get; set; } = 10m;
+        [Display(Name = "Value")]
+        public decimal DiscountValue { get; set; } = 15m;
 
-        [Range(0, 50000)]
-        public decimal MinSpend { get; set; } = 100m;
+        [Range(0, 50000), Display(Name = "Min Spend (RM)")]
+        public decimal MinSpend { get; set; } = 200m;
 
-        [Range(1, 100000)]
+        [Range(1, 100000), Display(Name = "Max Uses")]
         public int MaxUses { get; set; } = 100;
 
-        [Required, DataType(DataType.Date)]
+        [Required, DataType(DataType.Date), FutureDate(AllowToday = true, ErrorMessage = "Expiry date must be today or in the future.")]
+        [Display(Name = "Expiry Date")]
         public DateTime ExpiryDate { get; set; } = DateTime.Today.AddMonths(6);
 
         public bool IsActive { get; set; } = true;
+
+        public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+        {
+            if (DiscountType == "Percent" && DiscountValue > 100m)
+            {
+                yield return new ValidationResult("Percentage discount cannot exceed 100%.", [nameof(DiscountValue)]);
+            }
+        }
+    }
+
+    public class PromoCodesPageViewModel
+    {
+        public List<PromoCode> PromoCodes { get; set; } = [];
+        public PromoCodeFormViewModel NewPromo { get; set; } = new();
     }
 }

@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Text;
 using AirbnbBooking.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.VisualBasic.FileIO;
 
 namespace AirbnbBooking.Controllers
 {
@@ -187,6 +189,13 @@ namespace AirbnbBooking.Controllers
             var defaultOut = checkOut.HasValue && checkOut.Value.Date > defaultIn ? checkOut.Value.Date : defaultIn.AddDays(3);
             int defaultGuests = guests.HasValue && guests.Value >= 1 ? Math.Min(guests.Value, prop.MaxGuests) : Math.Min(2, prop.MaxGuests);
 
+            var votedCsv = HttpContext.Session.GetString("VotedReviews") ?? "";
+            var votedReviewIds = votedCsv
+                .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => int.TryParse(s, out int rid) ? rid : 0)
+                .Where(rid => rid > 0)
+                .ToHashSet();
+
             var vm = new PropertyDetailViewModel
             {
                 Property = prop,
@@ -196,6 +205,7 @@ namespace AirbnbBooking.Controllers
                 AvgAccuracy = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.AccuracyRating ?? 5), 2) : 0,
                 AvgCommunication = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.CommunicationRating ?? 5), 2) : 0,
                 AvgLocation = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.LocationRating ?? 5), 2) : 0,
+                VotedReviewIds = votedReviewIds,
                 BookingForm = new BookingCreateViewModel
                 {
                     PropertyId = prop.Id,
@@ -243,9 +253,12 @@ namespace AirbnbBooking.Controllers
         [Authorize(Roles = "Host,Admin")]
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Create(PropertyFormViewModel vm)
+        public async Task<IActionResult> Create(PropertyFormViewModel vm, string? publishAction = null)
         {
-            if (vm.Photos != null)
+            bool publishNow = !string.Equals(publishAction, "draft", StringComparison.OrdinalIgnoreCase);
+            vm.IsActive = publishNow;
+
+            if (vm.Photos != null && (ModelState[nameof(vm.Photos)]?.Errors.Count ?? 0) == 0)
             {
                 foreach (var file in vm.Photos)
                 {
@@ -306,6 +319,7 @@ namespace AirbnbBooking.Controllers
             // Multi-photo gallery save with primary designation
             if (vm.Photos != null && vm.Photos.Count > 0)
             {
+                int primaryIdx = (vm.PrimaryPhotoIndex >= 0 && vm.PrimaryPhotoIndex < vm.Photos.Count) ? vm.PrimaryPhotoIndex : 0;
                 int idx = 0;
                 foreach (var file in vm.Photos)
                 {
@@ -314,7 +328,7 @@ namespace AirbnbBooking.Controllers
                     {
                         PropertyId = prop.Id,
                         FileName = saved,
-                        IsPrimary = idx == vm.PrimaryPhotoIndex,
+                        IsPrimary = idx == primaryIdx,
                         DisplayOrder = idx + 1
                     });
                     idx++;
@@ -325,7 +339,7 @@ namespace AirbnbBooking.Controllers
                 _db.PropertyPhotos.Add(new PropertyPhoto
                 {
                     PropertyId = prop.Id,
-                    FileName = "https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?w=1000&q=80",
+                    FileName = "/images/properties/photo-1502672260266-1c1ef2d93688.jpg",
                     IsPrimary = true,
                     DisplayOrder = 1
                 });
@@ -334,33 +348,17 @@ namespace AirbnbBooking.Controllers
             await _db.SaveChangesAsync();
 
             _helper.LogAudit(_db, uid, _helper.GetCurrentUserEmail(), "Property", "PropertyCreated",
-                $"Created listing '{prop.Title}' in {prop.City} (RM {prop.BaseNightlyRate:N2}/night).", "Info", "Property", prop.Id);
+                $"Created listing '{prop.Title}' in {prop.City} (RM {prop.BaseNightlyRate:N2}/night, Published={prop.IsActive}).", "Info", "Property", prop.Id);
 
-            TempData["Success"] = $"Listing \"{prop.Title}\" created! You can now also configure custom seasonal rates.";
+            TempData["Success"] = prop.IsActive
+                ? $"Listing \"{prop.Title}\" is now published and visible to guests! You can also configure custom seasonal rates below."
+                : $"Listing \"{prop.Title}\" saved as a draft. Click Publish Listing whenever you're ready to go live.";
             return RedirectToAction(nameof(Edit), new { id = prop.Id });
         }
 
-        [Authorize(Roles = "Host,Admin")]
-        [HttpGet]
-        public async Task<IActionResult> Edit(int id)
+        private async Task<PropertyFormViewModel> BuildEditViewModelAsync(Property prop, SeasonalRateInputViewModel? seasonalRateForm = null)
         {
-            var prop = await _db.Properties
-                .Include(p => p.Photos.OrderByDescending(ph => ph.IsPrimary).ThenBy(ph => ph.DisplayOrder))
-                .Include(p => p.PropertyAmenities)
-                .Include(p => p.SeasonalRates.OrderBy(s => s.StartDate))
-                .FirstOrDefaultAsync(p => p.Id == id);
-
-            if (prop == null) return NotFound();
-
-            // ABAC: Ensure host owns this property (or is Admin)
-            if (!_helper.IsOwnerOrAdmin(prop.HostId))
-            {
-                _helper.LogAudit(_db, _helper.GetCurrentUserId(), _helper.GetCurrentUserEmail(), "Security", "UnauthorizedEditAttempt",
-                    $"Blocked unauthorized edit attempt on Property #{id} owned by Host #{prop.HostId}.", "Critical", "Property", id);
-                return Forbid();
-            }
-
-            var vm = new PropertyFormViewModel
+            return new PropertyFormViewModel
             {
                 Id = prop.Id,
                 Title = prop.Title,
@@ -384,10 +382,33 @@ namespace AirbnbBooking.Controllers
                 IsActive = prop.IsActive,
                 SelectedAmenityIds = prop.PropertyAmenities.Select(pa => pa.AmenityId).ToList(),
                 AllAmenities = await _db.Amenities.OrderBy(a => a.Category).ThenBy(a => a.Name).ToListAsync(),
-                ExistingPhotos = prop.Photos,
-                ExistingSeasonalRates = prop.SeasonalRates
+                ExistingPhotos = prop.Photos.OrderByDescending(ph => ph.IsPrimary).ThenBy(ph => ph.DisplayOrder).ToList(),
+                ExistingSeasonalRates = prop.SeasonalRates.OrderBy(s => s.StartDate).ToList(),
+                NewSeasonalRate = seasonalRateForm ?? new SeasonalRateInputViewModel { PropertyId = prop.Id }
             };
+        }
 
+        [Authorize(Roles = "Host,Admin")]
+        [HttpGet]
+        public async Task<IActionResult> Edit(int id)
+        {
+            var prop = await _db.Properties
+                .Include(p => p.Photos.OrderByDescending(ph => ph.IsPrimary).ThenBy(ph => ph.DisplayOrder))
+                .Include(p => p.PropertyAmenities)
+                .Include(p => p.SeasonalRates.OrderBy(s => s.StartDate))
+                .FirstOrDefaultAsync(p => p.Id == id);
+
+            if (prop == null) return NotFound();
+
+            // ABAC: Ensure host owns this property (or is Admin)
+            if (!_helper.IsOwnerOrAdmin(prop.HostId))
+            {
+                _helper.LogAudit(_db, _helper.GetCurrentUserId(), _helper.GetCurrentUserEmail(), "Security", "UnauthorizedEditAttempt",
+                    $"Blocked unauthorized edit attempt on Property #{id} owned by Host #{prop.HostId}.", "Critical", "Property", id);
+                return Forbid();
+            }
+
+            var vm = await BuildEditViewModelAsync(prop);
             return View(vm);
         }
 
@@ -405,7 +426,7 @@ namespace AirbnbBooking.Controllers
             if (prop == null) return NotFound();
             if (!_helper.IsOwnerOrAdmin(prop.HostId)) return Forbid();
 
-            if (vm.Photos != null)
+            if (vm.Photos != null && (ModelState[nameof(vm.Photos)]?.Errors.Count ?? 0) == 0)
             {
                 foreach (var file in vm.Photos)
                 {
@@ -416,9 +437,11 @@ namespace AirbnbBooking.Controllers
 
             if (!ModelState.IsValid)
             {
+                vm.IsActive = prop.IsActive;
                 vm.AllAmenities = await _db.Amenities.OrderBy(a => a.Category).ThenBy(a => a.Name).ToListAsync();
-                vm.ExistingPhotos = prop.Photos;
-                vm.ExistingSeasonalRates = prop.SeasonalRates;
+                vm.ExistingPhotos = prop.Photos.OrderByDescending(ph => ph.IsPrimary).ThenBy(ph => ph.DisplayOrder).ToList();
+                vm.ExistingSeasonalRates = prop.SeasonalRates.OrderBy(s => s.StartDate).ToList();
+                vm.NewSeasonalRate = new SeasonalRateInputViewModel { PropertyId = prop.Id };
                 return View(vm);
             }
 
@@ -440,7 +463,7 @@ namespace AirbnbBooking.Controllers
             prop.CustomWeekendRate = vm.CustomWeekendRate;
             prop.CancellationPolicy = vm.CancellationPolicy;
             prop.HouseRules = vm.HouseRules.Trim();
-            prop.IsActive = vm.IsActive;
+            // Visibility (IsActive) is managed explicitly via the Publish / Unpublish button (TogglePublish)
 
             // Replace amenity tags (validate IDs exist to prevent FK violation)
             _db.PropertyAmenities.RemoveRange(prop.PropertyAmenities);
@@ -488,6 +511,34 @@ namespace AirbnbBooking.Controllers
         [Authorize(Roles = "Host,Admin")]
         [HttpPost]
         [ValidateAntiForgeryToken]
+        public async Task<IActionResult> TogglePublish(int id, string? returnTo = null)
+        {
+            var prop = await _db.Properties.FirstOrDefaultAsync(p => p.Id == id);
+            if (prop == null) return NotFound();
+            if (!_helper.IsOwnerOrAdmin(prop.HostId)) return Forbid();
+
+            prop.IsActive = !prop.IsActive;
+            await _db.SaveChangesAsync();
+
+            _helper.LogAudit(_db, _helper.GetCurrentUserId(), _helper.GetCurrentUserEmail(), "Property",
+                prop.IsActive ? "PropertyPublished" : "PropertyUnpublished",
+                $"{(prop.IsActive ? "Published" : "Unpublished")} listing '{prop.Title}' (#{prop.Id}).",
+                "Info", "Property", prop.Id);
+
+            TempData["Success"] = prop.IsActive
+                ? $"\"{prop.Title}\" is now published and visible to guests."
+                : $"\"{prop.Title}\" has been unpublished and moved to drafts.";
+
+            if (string.Equals(returnTo, "edit", StringComparison.OrdinalIgnoreCase))
+            {
+                return RedirectToAction(nameof(Edit), new { id = prop.Id });
+            }
+            return RedirectToAction(nameof(MyProperties));
+        }
+
+        [Authorize(Roles = "Host,Admin")]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> SetPrimaryPhoto(int propertyId, int photoId)
         {
             var prop = await _db.Properties.Include(p => p.Photos).FirstOrDefaultAsync(p => p.Id == propertyId);
@@ -516,8 +567,11 @@ namespace AirbnbBooking.Controllers
             if (photo != null && prop.Photos.Count > 1)
             {
                 bool wasPrimary = photo.IsPrimary;
+                string deletedFileName = photo.FileName;
                 _db.PropertyPhotos.Remove(photo);
                 await _db.SaveChangesAsync();
+
+                _helper.DeleteUploadedFile(deletedFileName, "properties");
 
                 if (wasPrimary)
                 {
@@ -544,25 +598,32 @@ namespace AirbnbBooking.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> AddSeasonalRate(SeasonalRateInputViewModel vm)
         {
-            var prop = await _db.Properties.FindAsync(vm.PropertyId);
+            var prop = await _db.Properties
+                .Include(p => p.Photos)
+                .Include(p => p.PropertyAmenities)
+                .Include(p => p.SeasonalRates)
+                .FirstOrDefaultAsync(p => p.Id == vm.PropertyId);
             if (prop == null) return NotFound();
             if (!_helper.IsOwnerOrAdmin(prop.HostId)) return Forbid();
 
-            if (!ModelState.IsValid)
+            if (ModelState.IsValid)
             {
-                TempData["Error"] = string.Join(" ", ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage));
-                return RedirectToAction(nameof(Edit), new { id = vm.PropertyId });
+                bool overlaps = await _db.SeasonalRates.AnyAsync(s =>
+                    s.PropertyId == vm.PropertyId &&
+                    s.StartDate <= vm.EndDate.Date &&
+                    s.EndDate >= vm.StartDate.Date);
+
+                if (overlaps)
+                {
+                    ModelState.AddModelError(nameof(vm.StartDate), "This seasonal rate overlaps with an existing seasonal date range.");
+                }
             }
 
-            bool overlaps = await _db.SeasonalRates.AnyAsync(s =>
-                s.PropertyId == vm.PropertyId &&
-                s.StartDate <= vm.EndDate.Date &&
-                s.EndDate >= vm.StartDate.Date);
-
-            if (overlaps)
+            if (!ModelState.IsValid)
             {
-                TempData["Error"] = "This seasonal rate overlaps with an existing seasonal date range.";
-                return RedirectToAction(nameof(Edit), new { id = vm.PropertyId });
+                ViewData["ActiveForm"] = "SeasonalRate";
+                var editVm = await BuildEditViewModelAsync(prop, vm);
+                return View("Edit", editVm);
             }
 
             _db.SeasonalRates.Add(new SeasonalRate
@@ -604,6 +665,7 @@ namespace AirbnbBooking.Controllers
         public async Task<IActionResult> Delete(int id)
         {
             var prop = await _db.Properties
+                .Include(p => p.Photos)
                 .Include(p => p.Bookings)
                 .Include(p => p.Reviews)
                 .FirstOrDefaultAsync(p => p.Id == id);
@@ -626,8 +688,14 @@ namespace AirbnbBooking.Controllers
                 return RedirectToAction(nameof(MyProperties));
             }
 
+            var uploadedPhotos = prop.Photos.Select(ph => ph.FileName).ToList();
             _db.Properties.Remove(prop);
             await _db.SaveChangesAsync();
+
+            foreach (var photoFile in uploadedPhotos)
+            {
+                _helper.DeleteUploadedFile(photoFile, "properties");
+            }
 
             _helper.LogAudit(_db, _helper.GetCurrentUserId(), _helper.GetCurrentUserEmail(), "Property", "PropertyDeleted",
                 $"Deleted listing '{prop.Title}' (#{id}).", "Warning", "Property", id);
@@ -645,6 +713,12 @@ namespace AirbnbBooking.Controllers
             if (selectedIds == null || selectedIds.Length == 0)
             {
                 TempData["Error"] = "Select at least one property to perform a batch action.";
+                return RedirectToAction(nameof(MyProperties));
+            }
+
+            if (batchOperation == "adjust_price" && (!pricePercent.HasValue || pricePercent.Value is < -50 or > 100))
+            {
+                TempData["Error"] = "Price adjustment percentage must be between -50% and +100%.";
                 return RedirectToAction(nameof(MyProperties));
             }
 
@@ -681,73 +755,242 @@ namespace AirbnbBooking.Controllers
             return RedirectToAction(nameof(MyProperties));
         }
 
-        // Batch CSV Import for Hosts
+        private static readonly HashSet<string> AllowedPropertyTypes = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Condominium", "Villa", "Townhouse", "Chalet", "Studio", "Apartment", "Bungalow"
+        };
+
+        private static (double Lat, double Lng) ResolveDefaultCityCoordinates(string city)
+        {
+            return city.Trim().ToLowerInvariant() switch
+            {
+                "george town" or "penang" => (5.4141, 100.3288),
+                "langkawi" => (6.3500, 99.8000),
+                "melaka" or "malacca" => (2.1896, 102.2501),
+                "kota kinabalu" => (5.9804, 116.0735),
+                "cameron highlands" => (4.4721, 101.3756),
+                "ipoh" => (4.5975, 101.0901),
+                "johor bahru" => (1.4927, 103.7414),
+                "kuching" => (1.5533, 110.3592),
+                "subang jaya" or "petaling jaya" => (3.0738, 101.5183),
+                _ => (3.1390, 101.6869)
+            };
+        }
+
+        // Batch CSV Import for Hosts (ViewModel-bound + RFC-4180 TextFieldParser + Row Validation + Transaction)
         [Authorize(Roles = "Host,Admin")]
         [HttpGet]
-        public IActionResult BatchImport() => View();
+        public IActionResult BatchImport() => View(new BatchImportViewModel());
 
         [Authorize(Roles = "Host,Admin")]
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> BatchImport(IFormFile? csvFile)
+        public async Task<IActionResult> BatchImport(BatchImportViewModel vm)
         {
-            if (csvFile == null || csvFile.Length == 0 || !csvFile.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+            if ((ModelState[nameof(vm.CsvFile)]?.Errors.Count ?? 0) == 0)
             {
-                TempData["Error"] = "Please upload a valid .csv file.";
-                return View();
+                if (vm.CsvFile == null || vm.CsvFile.Length == 0)
+                {
+                    ModelState.AddModelError(nameof(vm.CsvFile), "Please choose a non-empty .csv file.");
+                }
+                else if (!vm.CsvFile.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                {
+                    ModelState.AddModelError(nameof(vm.CsvFile), "Only .csv files are accepted for batch import.");
+                }
+                else if (vm.CsvFile.Length > 2 * 1024 * 1024)
+                {
+                    ModelState.AddModelError(nameof(vm.CsvFile), "CSV file size cannot exceed 2 MB.");
+                }
+            }
+
+            if (!ModelState.IsValid)
+            {
+                return View(vm);
             }
 
             int uid = _helper.GetCurrentUserId()!.Value;
-            int imported = 0;
+            var validProperties = new List<Property>();
+            var rowErrors = new List<string>();
+            int rowNumber = 1;
 
-            using var reader = new StreamReader(csvFile.OpenReadStream(), Encoding.UTF8);
-            string? header = await reader.ReadLineAsync(); // skip header
-            string? line;
-            while ((line = await reader.ReadLineAsync()) != null)
+            try
             {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var cols = line.Split(',');
-                if (cols.Length < 8) continue;
-
-                if (!decimal.TryParse(cols[6].Trim(), out decimal rate)) rate = 200m;
-                if (!int.TryParse(cols[7].Trim(), out int maxGuests)) maxGuests = 4;
-
-                var prop = new Property
+                using var stream = vm.CsvFile!.OpenReadStream();
+                using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                using var parser = new TextFieldParser(reader)
                 {
-                    HostId = uid,
-                    Title = cols[0].Trim(),
-                    PropertyType = cols[1].Trim(),
-                    Address = cols[2].Trim(),
-                    City = cols[3].Trim(),
-                    State = cols[4].Trim(),
-                    Postcode = cols[5].Trim(),
-                    BaseNightlyRate = Math.Max(20m, rate),
-                    CustomWeekendRate = Math.Max(20m, Math.Round(rate * 1.15m, 2)),
-                    CleaningFee = 50m,
-                    MaxGuests = Math.Clamp(maxGuests, 1, 30),
-                    Description = cols.Length > 8 ? cols[8].Trim() : "Imported StayNest listing.",
-                    IsActive = true,
-                    CreatedAt = DateTime.Now
+                    TextFieldType = FieldType.Delimited,
+                    HasFieldsEnclosedInQuotes = true,
+                    TrimWhiteSpace = true
                 };
+                parser.SetDelimiters(",");
 
-                _db.Properties.Add(prop);
-                await _db.SaveChangesAsync();
-
-                _db.PropertyPhotos.Add(new PropertyPhoto
+                // Skip header row
+                if (!parser.EndOfData)
                 {
-                    PropertyId = prop.Id,
-                    FileName = "https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?w=1000&q=80",
-                    IsPrimary = true,
-                    DisplayOrder = 1
-                });
-                imported++;
+                    parser.ReadFields();
+                }
+
+                const int maxCsvRows = 500;
+                while (!parser.EndOfData)
+                {
+                    rowNumber++;
+                    if (rowNumber - 1 > maxCsvRows)
+                    {
+                        rowErrors.Add($"Row limit exceeded: maximum {maxCsvRows} listings per CSV upload.");
+                        break;
+                    }
+                    string[]? cols;
+                    try
+                    {
+                        cols = parser.ReadFields();
+                    }
+                    catch (MalformedLineException ex)
+                    {
+                        rowErrors.Add($"Row {rowNumber}: Malformed CSV syntax ({ex.Message}).");
+                        continue;
+                    }
+
+                    if (cols == null || cols.All(string.IsNullOrWhiteSpace)) continue;
+
+                    if (cols.Length < 8)
+                    {
+                        rowErrors.Add($"Row {rowNumber}: Expected at least 8 columns (Title, PropertyType, Address, City, State, Postcode, BaseNightlyRate, MaxGuests).");
+                        continue;
+                    }
+
+                    var errorsForRow = new List<string>();
+                    string title = cols[0].Trim();
+                    string rawType = cols[1].Trim();
+                    string address = cols[2].Trim();
+                    string city = cols[3].Trim();
+                    string state = cols[4].Trim();
+                    string postcode = cols[5].Trim();
+                    string rateStr = cols[6].Trim();
+                    string guestsStr = cols[7].Trim();
+                    string description = cols.Length > 8 && !string.IsNullOrWhiteSpace(cols[8])
+                        ? cols[8].Trim()
+                        : $"Imported StayNest listing in {city}.";
+
+                    if (title.Length < 6 || title.Length > 150)
+                        errorsForRow.Add("Title must be 6–150 characters.");
+
+                    string matchedType = AllowedPropertyTypes.FirstOrDefault(t => t.Equals(rawType, StringComparison.OrdinalIgnoreCase)) ?? "";
+                    if (string.IsNullOrEmpty(matchedType))
+                        errorsForRow.Add($"Invalid PropertyType '{rawType}' (allowed: Condominium, Villa, Townhouse, Chalet, Studio, Apartment, Bungalow).");
+
+                    if (string.IsNullOrWhiteSpace(address) || address.Length > 255)
+                        errorsForRow.Add("Address is required (max 255 chars).");
+                    if (string.IsNullOrWhiteSpace(city) || city.Length > 60)
+                        errorsForRow.Add("City is required (max 60 chars).");
+                    if (string.IsNullOrWhiteSpace(state) || state.Length > 60)
+                        errorsForRow.Add("State is required (max 60 chars).");
+                    if (string.IsNullOrWhiteSpace(postcode) || postcode.Length > 15)
+                        errorsForRow.Add("Postcode is required (max 15 chars).");
+
+                    if (!decimal.TryParse(rateStr, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal rate) || rate < 20m || rate > 50000m)
+                        errorsForRow.Add("BaseNightlyRate must be a number between 20 and 50000.");
+
+                    if (!int.TryParse(guestsStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int maxGuests) || maxGuests < 1 || maxGuests > 30)
+                        errorsForRow.Add("MaxGuests must be an integer between 1 and 30.");
+
+                    if (description.Length < 20 || description.Length > 3000)
+                        errorsForRow.Add("Description must be 20–3000 characters.");
+
+                    var (defaultLat, defaultLng) = ResolveDefaultCityCoordinates(city);
+                    double lat = defaultLat;
+                    double lng = defaultLng;
+                    if (cols.Length > 10 &&
+                        double.TryParse(cols[9].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedLat) &&
+                        double.TryParse(cols[10].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedLng) &&
+                        parsedLat is >= -90 and <= 90 && parsedLng is >= -180 and <= 180)
+                    {
+                        lat = parsedLat;
+                        lng = parsedLng;
+                    }
+
+                    if (errorsForRow.Count > 0)
+                    {
+                        rowErrors.Add($"Row {rowNumber}: {string.Join(" ", errorsForRow)}");
+                        continue;
+                    }
+
+                    var prop = new Property
+                    {
+                        HostId = uid,
+                        Title = title,
+                        PropertyType = matchedType,
+                        Address = address,
+                        City = city,
+                        State = state,
+                        Postcode = postcode,
+                        Latitude = lat,
+                        Longitude = lng,
+                        BaseNightlyRate = Math.Round(rate, 2),
+                        CustomWeekendRate = Math.Min(50000m, Math.Round(rate * 1.15m, 2)),
+                        CleaningFee = 50m,
+                        MaxGuests = maxGuests,
+                        Description = description,
+                        IsActive = true,
+                        CreatedAt = DateTime.Now,
+                        Photos =
+                        [
+                            new PropertyPhoto
+                            {
+                                FileName = "/images/properties/photo-1502672260266-1c1ef2d93688.jpg",
+                                IsPrimary = true,
+                                DisplayOrder = 1
+                            }
+                        ]
+                    };
+
+                    validProperties.Add(prop);
+                }
+            }
+            catch (Exception)
+            {
+                ModelState.AddModelError(nameof(vm.CsvFile), "Unable to read the CSV file. Ensure it is valid UTF-8 comma-separated text.");
+                return View(vm);
             }
 
-            await _db.SaveChangesAsync();
-            _helper.LogAudit(_db, uid, _helper.GetCurrentUserEmail(), "Property", "BatchCsvImport",
-                $"Batch-imported {imported} listings via CSV.", "Info");
+            if (validProperties.Count == 0 && rowErrors.Count == 0)
+            {
+                ModelState.AddModelError(nameof(vm.CsvFile), "The uploaded CSV file contains no data rows.");
+                return View(vm);
+            }
 
-            TempData["Success"] = $"Successfully imported {imported} listing(s) from CSV.";
+            if (validProperties.Count > 0)
+            {
+                var strategy = _db.Database.CreateExecutionStrategy();
+                await strategy.ExecuteAsync(async () =>
+                {
+                    _db.ChangeTracker.Clear();
+                    await using var tx = await _db.Database.BeginTransactionAsync();
+                    _db.Properties.AddRange(validProperties);
+                    await _db.SaveChangesAsync();
+                    await tx.CommitAsync();
+                });
+
+                _helper.LogAudit(_db, uid, _helper.GetCurrentUserEmail(), "Property", "BatchCsvImport",
+                    $"Batch-imported {validProperties.Count} listing(s) via CSV ({rowErrors.Count} row(s) skipped).", "Info");
+            }
+
+            if (rowErrors.Count > 0)
+            {
+                vm.ImportedCount = validProperties.Count;
+                vm.RowErrors = rowErrors;
+                if (validProperties.Count > 0)
+                {
+                    TempData["Info"] = $"Imported {validProperties.Count} valid listing(s). {rowErrors.Count} row(s) had validation errors and were skipped.";
+                }
+                else
+                {
+                    ModelState.AddModelError("", "No listings were imported because all rows failed validation.");
+                }
+                return View(vm);
+            }
+
+            TempData["Success"] = $"Successfully imported {validProperties.Count} listing(s) from CSV.";
             return RedirectToAction(nameof(MyProperties));
         }
 
@@ -770,6 +1013,7 @@ namespace AirbnbBooking.Controllers
 
         [Authorize]
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> ToggleWishlist(int propertyId, string? folderName)
         {
             if (propertyId <= 0 || !await _db.Properties.AnyAsync(p => p.Id == propertyId))

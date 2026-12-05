@@ -33,6 +33,7 @@
             <div class="mb-4">
                 <label asp-for="HostReply" class="form-label small fw-semibold"></label>
                 <textarea asp-for="HostReply" rows="2" class="form-control" placeholder="Optional thank-you note displayed publicly below their review"></textarea>
+                <span asp-validation-for="HostReply" class="text-danger small"></span>
             </div>
 
             <div class="d-flex gap-2">

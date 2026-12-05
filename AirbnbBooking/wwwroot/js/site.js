@@ -1,13 +1,216 @@
 // ============================================================================
+// StayNest Global Security Helpers (CSRF Token + HTML Escaping)
+// ============================================================================
+window.getCsrfToken = function () {
+    return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+};
+
+window.escapeHtml = function (value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+};
+
+// ============================================================================
+// StayNest Profile-Style Rounded Select Dropdowns (.form-select -> .sn-dropdown)
+// ============================================================================
+window.syncRoundedSelect = function (selectOrId) {
+    const sel = typeof selectOrId === 'string' ? document.getElementById(selectOrId) : selectOrId;
+    if (!sel || !sel._snSyncSelect) return;
+    sel._snSyncSelect();
+};
+
+window.initRoundedSelects = function (root) {
+    const scope = root || document;
+    const selects = scope.querySelectorAll('select.form-select:not([data-native-select]):not([multiple])');
+
+    selects.forEach(sel => {
+        if (sel.dataset.snSelectEnhanced === '1') {
+            if (sel._snSyncSelect) sel._snSyncSelect();
+            return;
+        }
+        sel.dataset.snSelectEnhanced = '1';
+
+        const isPill = sel.classList.contains('sn-pill-select');
+        const isSmall = sel.classList.contains('form-select-sm');
+        const isToolbar = sel.classList.contains('sn-toolbar-control');
+        const isAutoWidth = isPill || isToolbar ||
+            (sel.style.width && sel.style.width.toLowerCase() === 'auto') ||
+            sel.classList.contains('w-auto');
+
+        const wrap = document.createElement('div');
+        wrap.className = 'dropdown sn-select-wrap' + (isAutoWidth ? ' sn-select-auto' : '');
+
+        sel.parentNode.insertBefore(wrap, sel);
+        wrap.appendChild(sel);
+
+        sel.classList.add('sn-select-native');
+        sel.setAttribute('tabindex', '-1');
+        sel.setAttribute('aria-hidden', 'true');
+
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        let trigClasses = 'btn sn-select-trigger';
+        if (isPill) trigClasses += ' sn-select-pill';
+        if (isSmall && !isPill) trigClasses += ' sn-select-sm';
+        if (isToolbar) trigClasses += ' sn-toolbar-control';
+        trigger.className = trigClasses;
+        trigger.setAttribute('data-bs-toggle', 'dropdown');
+        trigger.setAttribute('aria-expanded', 'false');
+        trigger.setAttribute('aria-haspopup', 'listbox');
+
+        if (sel.style.height) {
+            trigger.style.height = sel.style.height;
+        }
+
+        const ariaLabel = sel.getAttribute('aria-label');
+        if (ariaLabel) {
+            trigger.setAttribute('aria-label', ariaLabel);
+        } else if (sel.id) {
+            const lbl = document.querySelector(`label[for="${CSS.escape(sel.id)}"]`);
+            if (lbl && lbl.textContent.trim()) {
+                trigger.setAttribute('aria-label', lbl.textContent.trim());
+            }
+        }
+
+        // Prevent clipping inside scrollable tables, offcanvas drawers, or modals
+        if (wrap.closest('.table-responsive, .offcanvas, .modal')) {
+            trigger.setAttribute('data-bs-popper-config', '{"strategy":"fixed"}');
+        }
+
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'sn-select-label';
+
+        const chevron = document.createElement('i');
+        chevron.className = 'bi bi-chevron-down sn-select-chevron';
+        chevron.setAttribute('aria-hidden', 'true');
+
+        trigger.append(labelSpan, chevron);
+
+        const menu = document.createElement('ul');
+        const alignEnd = isPill || sel.id === 'currencySwitcher' || sel.id === 'filterSortBy';
+        menu.className = 'dropdown-menu sn-dropdown sn-select-menu' + (alignEnd ? ' dropdown-menu-end' : '');
+        menu.setAttribute('role', 'listbox');
+
+        function rebuildAndSync() {
+            const selectedOpt = sel.options[sel.selectedIndex] || sel.options[0];
+            labelSpan.textContent = selectedOpt ? selectedOpt.textContent.trim() : '';
+            trigger.disabled = sel.disabled;
+            const hasErr = sel.classList.contains('input-validation-error') || sel.classList.contains('is-invalid');
+            trigger.classList.toggle('is-invalid-select', hasErr);
+
+            menu.replaceChildren();
+            Array.from(sel.options).forEach((opt, idx) => {
+                const li = document.createElement('li');
+                li.setAttribute('role', 'presentation');
+
+                const itemBtn = document.createElement('button');
+                itemBtn.type = 'button';
+                const isSel = idx === sel.selectedIndex;
+                itemBtn.className = 'dropdown-item sn-select-option' + (isSel ? ' is-selected' : '');
+                itemBtn.setAttribute('role', 'option');
+                itemBtn.setAttribute('aria-selected', isSel ? 'true' : 'false');
+                itemBtn.disabled = opt.disabled;
+
+                const textSpan = document.createElement('span');
+                textSpan.textContent = opt.textContent.trim();
+                itemBtn.appendChild(textSpan);
+
+                if (isSel) {
+                    const check = document.createElement('i');
+                    check.className = 'bi bi-check2 flex-shrink-0';
+                    check.setAttribute('aria-hidden', 'true');
+                    itemBtn.appendChild(check);
+                }
+
+                itemBtn.addEventListener('click', () => {
+                    if (sel.disabled || opt.disabled) return;
+                    const changed = sel.selectedIndex !== idx;
+                    sel.selectedIndex = idx;
+                    if (changed) {
+                        sel.dispatchEvent(new Event('change', { bubbles: true }));
+                        if (window.jQuery && sel.form && window.jQuery(sel.form).data('validator')) {
+                            window.jQuery(sel.form).validate().element(sel);
+                        }
+                    } else {
+                        rebuildAndSync();
+                    }
+                    trigger.focus();
+                });
+
+                li.appendChild(itemBtn);
+                menu.appendChild(li);
+            });
+        }
+
+        sel._snSyncSelect = rebuildAndSync;
+        sel.addEventListener('change', rebuildAndSync);
+
+        if (sel.form) {
+            sel.form.addEventListener('reset', () => setTimeout(rebuildAndSync, 0));
+        }
+
+        // Match menu width cleanly to trigger width in both absolute and fixed Popper strategies
+        // (prevents position:fixed menus inside offcanvas/modals/tables from stretching to 100vw)
+        wrap.addEventListener('show.bs.dropdown', () => {
+            const trigW = Math.round(trigger.getBoundingClientRect().width);
+            const viewportMax = Math.max(200, window.innerWidth - 24);
+            const minW = Math.min(Math.max(trigW, isAutoWidth ? 168 : 0), viewportMax);
+            const maxW = Math.min(Math.max(trigW, 340), viewportMax);
+            menu.style.minWidth = `${minW}px`;
+            menu.style.maxWidth = `${maxW}px`;
+        });
+
+        // Ensure jQuery Validate does not skip enhanced selects if initialized on this form
+        if (window.jQuery && sel.form) {
+            const v = window.jQuery(sel.form).data('validator');
+            if (v && v.settings.ignore && !String(v.settings.ignore).includes('.sn-select-native')) {
+                v.settings.ignore = `${v.settings.ignore}:not(.sn-select-native)`;
+            }
+        }
+
+        // Observe dynamic disabled/validation-error class changes (e.g., Checkout panel toggles & jQuery Validate)
+        const mo = new MutationObserver(() => {
+            trigger.disabled = sel.disabled;
+            const hasErr = sel.classList.contains('input-validation-error') || sel.classList.contains('is-invalid');
+            trigger.classList.toggle('is-invalid-select', hasErr);
+        });
+        mo.observe(sel, { attributes: true, attributeFilter: ['disabled', 'class'] });
+
+        // Forward <label for="id"> clicks directly to the visible rounded trigger
+        if (sel.id) {
+            document.querySelectorAll(`label[for="${CSS.escape(sel.id)}"]`).forEach(lbl => {
+                lbl.addEventListener('click', e => {
+                    e.preventDefault();
+                    if (!trigger.disabled) {
+                        trigger.focus();
+                        trigger.click();
+                    }
+                });
+            });
+        }
+
+        wrap.append(trigger, menu);
+        rebuildAndSync();
+    });
+};
+
+// ============================================================================
 // StayNest Global Interactions: Theme, Currency, Notifications, Wishlist, PWA
 // ============================================================================
 document.addEventListener('DOMContentLoaded', () => {
+    // 0. Upgrade all .form-select dropdowns to Profile-style rounded .sn-dropdown menus
+    window.initRoundedSelects(document);
+
     // 1. Register PWA Service Worker
     if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
 
-    // 2. Dark / Light Theme Toggle (Accessible aria-pressed sync)
+    // 2. Dark / Light Theme Toggle (Accessible aria-pressed sync + CSRF)
     const themeBtn = document.getElementById('themeToggle');
     if (themeBtn) {
         themeBtn.addEventListener('click', async () => {
@@ -18,15 +221,21 @@ document.addEventListener('DOMContentLoaded', () => {
             themeBtn.innerHTML = next === 'dark'
                 ? '<i class="bi bi-sun-fill" aria-hidden="true"></i>'
                 : '<i class="bi bi-moon-stars" aria-hidden="true"></i>';
-            await fetch(`/Account/SetPreferences?theme=${next}`, { method: 'POST' }).catch(() => {});
+            await fetch(`/Account/SetPreferences?theme=${encodeURIComponent(next)}`, {
+                method: 'POST',
+                headers: { 'RequestVerificationToken': window.getCsrfToken() }
+            }).catch(() => {});
         });
     }
 
-    // 3. Currency Switcher (MYR / USD / SGD)
+    // 3. Currency Switcher (MYR / USD / SGD + CSRF)
     const currSel = document.getElementById('currencySwitcher');
     if (currSel) {
         currSel.addEventListener('change', async () => {
-            await fetch(`/Account/SetPreferences?currency=${currSel.value}`, { method: 'POST' }).catch(() => {});
+            await fetch(`/Account/SetPreferences?currency=${encodeURIComponent(currSel.value)}`, {
+                method: 'POST',
+                headers: { 'RequestVerificationToken': window.getCsrfToken() }
+            }).catch(() => {});
             window.location.reload();
         });
     }
@@ -45,7 +254,7 @@ document.addEventListener('DOMContentLoaded', () => {
             .catch(() => {});
     }
 
-    // 5. Global Wishlist AJAX Toggle (preserves returnUrl & updates aria-pressed)
+    // 5. Global Wishlist AJAX Toggle (preserves returnUrl, updates aria-pressed + CSRF)
     document.body.addEventListener('click', async (e) => {
         const btn = e.target.closest('.sn-wish-btn');
         if (!btn) return;
@@ -55,7 +264,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const propId = btn.dataset.propertyId;
         btn.disabled = true;
         try {
-            const res = await fetch(`/Property/ToggleWishlist?propertyId=${propId}`, { method: 'POST' });
+            const res = await fetch(`/Property/ToggleWishlist?propertyId=${encodeURIComponent(propId)}`, {
+                method: 'POST',
+                headers: { 'RequestVerificationToken': window.getCsrfToken() }
+            });
             if (res.redirected) {
                 const ret = encodeURIComponent(window.location.pathname + window.location.search);
                 window.location.href = `/Account/Login?returnUrl=${ret}`;

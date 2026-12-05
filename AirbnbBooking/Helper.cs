@@ -14,23 +14,24 @@ namespace AirbnbBooking
     {
         private readonly IWebHostEnvironment _env;
         private readonly IHttpContextAccessor _http;
+        private readonly IConfiguration _config;
         private readonly PasswordHasher<object> _hasher = new();
 
-        // 32-byte AES-256 encryption key and 16-byte IV for sensitive data at rest (Host bank accounts)
-        private static readonly byte[] EncryptionKey = Encoding.UTF8.GetBytes("StayNest_Secure_Key_2026_TARUMT!");
-        private static readonly byte[] EncryptionIV = Encoding.UTF8.GetBytes("StayNest_IV_2026");
+        private static readonly object _keyFileLock = new();
 
         private const string SessionTokenCookieName = "StayNest_RefreshToken";
+        private const string SessionIdClaimType = "SessionId";
 
         private static readonly string[] ProfanityList =
         [
             "badword", "scam", "cheat", "bastard", "idiot", "damn", "hell", "fuck", "shit", "bitch", "asshole", "stupid"
         ];
 
-        public Helper(IWebHostEnvironment env, IHttpContextAccessor http)
+        public Helper(IWebHostEnvironment env, IHttpContextAccessor http, IConfiguration config)
         {
             _env = env;
             _http = http;
+            _config = config;
         }
 
         // =====================================================================
@@ -57,7 +58,7 @@ namespace AirbnbBooking
         // =====================================================================
         // 2. Manual Cookie Authentication + Rotating Session / Refresh Tokens
         // =====================================================================
-        public async Task SignInAsync(int userId, string email, string fullName, string role, bool rememberMe)
+        public async Task SignInAsync(int userId, string email, string fullName, string role, bool rememberMe, int? sessionTokenId = null)
         {
             List<Claim> claims =
             [
@@ -66,6 +67,16 @@ namespace AirbnbBooking
                 new Claim("FullName", fullName),
                 new Claim(ClaimTypes.Role, role)
             ];
+
+            int? resolvedSessionId = sessionTokenId;
+            if (!resolvedSessionId.HasValue && GetCurrentUserId() == userId)
+            {
+                resolvedSessionId = GetCurrentSessionTokenId();
+            }
+            if (resolvedSessionId.HasValue)
+            {
+                claims.Add(new Claim(SessionIdClaimType, resolvedSessionId.Value.ToString()));
+            }
 
             var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
             var principal = new ClaimsPrincipal(identity);
@@ -81,12 +92,14 @@ namespace AirbnbBooking
                     CookieAuthenticationDefaults.AuthenticationScheme,
                     principal,
                     properties);
+                // Ensure the current request pipeline (e.g. token rotation before UseAuthorization) sees the authenticated principal immediately
+                _http.HttpContext.User = principal;
             }
         }
 
-        public async Task IssueSessionTokenAsync(DB db, int userId, bool rememberMe)
+        public async Task<UserSessionToken?> IssueSessionTokenAsync(DB db, int userId, bool rememberMe)
         {
-            if (_http.HttpContext == null) return;
+            if (_http.HttpContext == null) return null;
 
             string rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
             string tokenHash = ComputeSha256(rawToken);
@@ -116,6 +129,8 @@ namespace AirbnbBooking
                 Expires = entity.ExpiresAt,
                 IsEssential = true
             });
+
+            return entity;
         }
 
         public async Task<bool> RotateSessionTokenIfNeededAsync(DB db)
@@ -165,7 +180,7 @@ namespace AirbnbBooking
                 IsEssential = true
             });
 
-            await SignInAsync(existing.User.Id, existing.User.Email, existing.User.FullName, existing.User.Role, true);
+            await SignInAsync(existing.User.Id, existing.User.Email, existing.User.FullName, existing.User.Role, true, replacement.Id);
             return true;
         }
 
@@ -174,13 +189,33 @@ namespace AirbnbBooking
             var ctx = _http.HttpContext;
             if (ctx == null) return;
 
-            if (db != null && ctx.Request.Cookies.TryGetValue(SessionTokenCookieName, out var rawToken) && !string.IsNullOrWhiteSpace(rawToken))
+            if (db != null)
             {
-                string hash = ComputeSha256(rawToken);
-                var token = await db.UserSessionTokens.FirstOrDefaultAsync(t => t.TokenHash == hash);
-                if (token != null)
+                bool revokedAny = false;
+                if (ctx.Request.Cookies.TryGetValue(SessionTokenCookieName, out var rawToken) && !string.IsNullOrWhiteSpace(rawToken))
                 {
-                    token.IsRevoked = true;
+                    string hash = ComputeSha256(rawToken);
+                    var token = await db.UserSessionTokens.FirstOrDefaultAsync(t => t.TokenHash == hash);
+                    if (token != null && !token.IsRevoked)
+                    {
+                        token.IsRevoked = true;
+                        revokedAny = true;
+                    }
+                }
+
+                var sid = GetCurrentSessionTokenId();
+                if (sid.HasValue)
+                {
+                    var boundToken = await db.UserSessionTokens.FindAsync(sid.Value);
+                    if (boundToken != null && !boundToken.IsRevoked)
+                    {
+                        boundToken.IsRevoked = true;
+                        revokedAny = true;
+                    }
+                }
+
+                if (revokedAny)
+                {
                     await db.SaveChangesAsync();
                 }
             }
@@ -196,6 +231,12 @@ namespace AirbnbBooking
         {
             var idStr = _http.HttpContext?.User.FindFirstValue(ClaimTypes.NameIdentifier);
             return int.TryParse(idStr, out int id) ? id : null;
+        }
+
+        public int? GetCurrentSessionTokenId()
+        {
+            var sidStr = _http.HttpContext?.User.FindFirstValue(SessionIdClaimType);
+            return int.TryParse(sidStr, out int sid) ? sid : null;
         }
 
         public string GetCurrentUserEmail() => _http.HttpContext?.User.Identity?.Name ?? "Anonymous";
@@ -214,6 +255,72 @@ namespace AirbnbBooking
         public string GetClientIp()
         {
             return _http.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
+        }
+
+        public static (string FriendlyName, string Browser, string Os, string IconClass) ParseFriendlyDevice(string? userAgent)
+        {
+            string ua = (userAgent ?? "").Trim();
+            if (string.IsNullOrEmpty(ua))
+                return ("Web Browser", "Web Browser", "Unknown OS", "bi-globe");
+
+            string browser = "Web Browser";
+            if (ua.Contains("Edg/", StringComparison.OrdinalIgnoreCase) || ua.Contains("Edge/", StringComparison.OrdinalIgnoreCase))
+                browser = "Microsoft Edge";
+            else if (ua.Contains("OPR/", StringComparison.OrdinalIgnoreCase) || ua.Contains("Opera", StringComparison.OrdinalIgnoreCase))
+                browser = "Opera";
+            else if (ua.Contains("Firefox/", StringComparison.OrdinalIgnoreCase))
+                browser = "Firefox";
+            else if (ua.Contains("Chrome/", StringComparison.OrdinalIgnoreCase) && !ua.Contains("Chromium", StringComparison.OrdinalIgnoreCase))
+                browser = "Chrome";
+            else if (ua.Contains("Safari/", StringComparison.OrdinalIgnoreCase) && !ua.Contains("Chrome/", StringComparison.OrdinalIgnoreCase))
+                browser = "Safari";
+
+            string os = "Desktop";
+            string icon = "bi-laptop";
+            if (ua.Contains("iPhone", StringComparison.OrdinalIgnoreCase))
+            {
+                os = "iPhone";
+                icon = "bi-phone";
+            }
+            else if (ua.Contains("iPad", StringComparison.OrdinalIgnoreCase))
+            {
+                os = "iPad";
+                icon = "bi-tablet";
+            }
+            else if (ua.Contains("Android", StringComparison.OrdinalIgnoreCase))
+            {
+                os = ua.Contains("Mobile", StringComparison.OrdinalIgnoreCase) ? "Android Phone" : "Android Tablet";
+                icon = ua.Contains("Mobile", StringComparison.OrdinalIgnoreCase) ? "bi-phone" : "bi-tablet";
+            }
+            else if (ua.Contains("Windows", StringComparison.OrdinalIgnoreCase))
+            {
+                os = "Windows";
+                icon = "bi-laptop";
+            }
+            else if (ua.Contains("Macintosh", StringComparison.OrdinalIgnoreCase) || ua.Contains("Mac OS X", StringComparison.OrdinalIgnoreCase))
+            {
+                os = "macOS";
+                icon = "bi-laptop";
+            }
+            else if (ua.Contains("Linux", StringComparison.OrdinalIgnoreCase))
+            {
+                os = "Linux";
+                icon = "bi-pc-display";
+            }
+
+            string friendly = os == "Desktop" && browser == "Web Browser"
+                ? (ua.Length > 42 ? ua[..42] + "…" : ua)
+                : $"{browser} on {os}";
+            return (friendly, browser, os, icon);
+        }
+
+        public static string FormatFriendlyIp(string? ip)
+        {
+            if (string.IsNullOrWhiteSpace(ip)) return "Local device";
+            string trimmed = ip.Trim();
+            if (trimmed is "::1" or "127.0.0.1" or "0.0.0.1" or "::ffff:127.0.0.1")
+                return "This computer (Local network)";
+            return $"Network {trimmed}";
         }
 
         // =====================================================================
@@ -246,18 +353,71 @@ namespace AirbnbBooking
         }
 
         // =====================================================================
-        // 5. File Upload & Webcam Base64 Photo Processing (from WebApplication1)
+        // 5. File Upload, Protected Documents & Webcam Base64 Photo Processing
         // =====================================================================
-        public string? ValidatePhoto(IFormFile f)
+        private static readonly HashSet<string> AllowedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
-            var allowedExtensions = new[] { ".jpg", ".jpeg", ".png", ".webp" };
-            var ext = Path.GetExtension(f.FileName).ToLowerInvariant();
+            ".jpg", ".jpeg", ".png", ".webp"
+        };
 
-            if (!allowedExtensions.Contains(ext))
+        private static readonly HashSet<string> AllowedImageMimeTypes = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "image/jpeg", "image/jpg", "image/png", "image/webp"
+        };
+
+        private static bool TryDetectImageFormat(ReadOnlySpan<byte> header, out string detectedExt)
+        {
+            detectedExt = "";
+            if (header.Length >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF)
+            {
+                detectedExt = ".jpg";
+                return true;
+            }
+            if (header.Length >= 8 &&
+                header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47 &&
+                header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A)
+            {
+                detectedExt = ".png";
+                return true;
+            }
+            if (header.Length >= 12 &&
+                header[0] == 0x52 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x46 &&
+                header[8] == 0x57 && header[9] == 0x45 && header[10] == 0x42 && header[11] == 0x50)
+            {
+                detectedExt = ".webp";
+                return true;
+            }
+            return false;
+        }
+
+        private static bool ExtensionMatchesDetected(string ext, string detectedExt)
+        {
+            return (detectedExt == ".jpg" && (ext == ".jpg" || ext == ".jpeg")) ||
+                   (detectedExt == ".png" && ext == ".png") ||
+                   (detectedExt == ".webp" && ext == ".webp");
+        }
+
+        public string? ValidatePhoto(IFormFile? f)
+        {
+            if (f == null || f.Length == 0)
+                return "Please choose a non-empty image file.";
+
+            var ext = Path.GetExtension(f.FileName ?? "").ToLowerInvariant();
+            if (!AllowedImageExtensions.Contains(ext))
                 return "Only JPG, PNG, and WEBP images are allowed.";
 
             if (f.Length > 8 * 1024 * 1024)
                 return "Image size cannot exceed 8 MB.";
+
+            string mediaType = (f.ContentType ?? "").Split(';')[0].Trim();
+            if (string.IsNullOrWhiteSpace(mediaType) || !AllowedImageMimeTypes.Contains(mediaType))
+                return "Invalid image content type. Only JPEG, PNG, and WEBP images are allowed.";
+
+            byte[] header = new byte[12];
+            using var stream = f.OpenReadStream();
+            int read = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+            if (!TryDetectImageFormat(header.AsSpan(0, read), out string detectedExt) || !ExtensionMatchesDetected(ext, detectedExt))
+                return "File content does not match a valid JPG, PNG, or WEBP image.";
 
             return null;
         }
@@ -279,29 +439,150 @@ namespace AirbnbBooking
             return fileName;
         }
 
-        public string SaveBase64Photo(string base64Data, string subFolder)
+        public (string? FileName, string? Error) ValidateAndSaveBase64Photo(string base64Data, string subFolder)
         {
+            if (string.IsNullOrWhiteSpace(base64Data))
+                return (null, "Webcam photo data is empty.");
+
+            // Allow up to ~7 MB base64 (~5 MB raw bytes)
+            if (base64Data.Length > 7_000_000)
+                return (null, "Webcam photo exceeds the maximum allowed size of 5 MB.");
+
+            var match = Regex.Match(base64Data.Trim(), @"^data:image/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\r\n]+)$", RegexOptions.IgnoreCase);
+            if (!match.Success)
+                return (null, "Invalid webcam photo format. Expected a PNG, JPEG, or WEBP data URI.");
+
+            byte[] bytes;
+            try
+            {
+                bytes = Convert.FromBase64String(match.Groups[2].Value);
+            }
+            catch (FormatException)
+            {
+                return (null, "Webcam photo contains invalid Base64 data.");
+            }
+
+            if (bytes.Length == 0 || bytes.Length > 5 * 1024 * 1024)
+                return (null, "Webcam photo size must be between 1 byte and 5 MB.");
+
+            if (!TryDetectImageFormat(bytes.AsSpan(0, Math.Min(bytes.Length, 12)), out string detectedExt))
+                return (null, "Webcam photo data is not a valid PNG, JPEG, or WEBP image.");
+
             string folderPath = Path.Combine(_env.WebRootPath, "uploads", subFolder);
             if (!Directory.Exists(folderPath))
             {
                 Directory.CreateDirectory(folderPath);
             }
 
-            int commaIndex = base64Data.IndexOf(',');
-            string raw = commaIndex >= 0 ? base64Data[(commaIndex + 1)..] : base64Data;
-            byte[] bytes = Convert.FromBase64String(raw);
-
-            string fileName = Guid.NewGuid().ToString("N") + ".png";
+            string fileName = Guid.NewGuid().ToString("N") + detectedExt;
             string fullPath = Path.Combine(folderPath, fileName);
             File.WriteAllBytes(fullPath, bytes);
 
+            return (fileName, null);
+        }
+
+        public string SaveBase64Photo(string base64Data, string subFolder)
+        {
+            var (fileName, error) = ValidateAndSaveBase64Photo(base64Data, subFolder);
+            if (fileName == null)
+                throw new InvalidOperationException(error ?? "Invalid webcam image data.");
             return fileName;
+        }
+
+        public void DeleteUploadedFile(string? fileName, string subFolder)
+        {
+            if (string.IsNullOrWhiteSpace(fileName)) return;
+            if (fileName == "default.svg" || fileName == "default.png" ||
+                fileName.StartsWith("/") ||
+                fileName.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                fileName.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            string safeName = Path.GetFileName(fileName);
+            if (string.IsNullOrWhiteSpace(safeName)) return;
+
+            string fullPath = Path.Combine(_env.WebRootPath, "uploads", subFolder, safeName);
+            if (File.Exists(fullPath))
+            {
+                try { File.Delete(fullPath); } catch { }
+            }
+        }
+
+        // Private Identity Document Storage (Outside wwwroot -> Strictly Authorization-Protected)
+        public string SaveProtectedDocument(IFormFile f)
+        {
+            string folderPath = Path.Combine(_env.ContentRootPath, "App_Data", "ProtectedDocuments");
+            if (!Directory.Exists(folderPath))
+            {
+                Directory.CreateDirectory(folderPath);
+            }
+
+            string ext = Path.GetExtension(f.FileName).ToLowerInvariant();
+            string fileName = Guid.NewGuid().ToString("N") + ext;
+            string fullPath = Path.Combine(folderPath, fileName);
+
+            using var stream = new FileStream(fullPath, FileMode.Create);
+            f.CopyTo(stream);
+
+            return fileName;
+        }
+
+        public string? GetProtectedDocumentPath(string? fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName)) return null;
+            string safeName = Path.GetFileName(fileName);
+            if (string.IsNullOrWhiteSpace(safeName)) return null;
+
+            string protectedPath = Path.Combine(_env.ContentRootPath, "App_Data", "ProtectedDocuments", safeName);
+            if (File.Exists(protectedPath)) return protectedPath;
+
+            // Legacy fallback if an older document was saved under wwwroot/uploads/documents
+            string legacyPath = Path.Combine(_env.WebRootPath, "uploads", "documents", safeName);
+            if (File.Exists(legacyPath)) return legacyPath;
+
+            return null;
+        }
+
+        public void DeleteProtectedDocument(string? fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName)) return;
+            string safeName = Path.GetFileName(fileName);
+            if (string.IsNullOrWhiteSpace(safeName)) return;
+
+            string protectedPath = Path.Combine(_env.ContentRootPath, "App_Data", "ProtectedDocuments", safeName);
+            if (File.Exists(protectedPath))
+            {
+                try { File.Delete(protectedPath); } catch { }
+            }
+
+            string legacyPath = Path.Combine(_env.WebRootPath, "uploads", "documents", safeName);
+            if (File.Exists(legacyPath))
+            {
+                try { File.Delete(legacyPath); } catch { }
+            }
+        }
+
+        public static string GetImageContentType(string filePath)
+        {
+            return Path.GetExtension(filePath).ToLowerInvariant() switch
+            {
+                ".png" => "image/png",
+                ".webp" => "image/webp",
+                _ => "image/jpeg"
+            };
         }
 
         public static string ResolvePhotoUrl(string? fileName, string subFolder)
         {
             if (string.IsNullOrWhiteSpace(fileName))
                 return subFolder == "profiles" ? "/images/default-avatar.svg" : "/images/placeholder-property.svg";
+
+            // Legacy rows seeded with Unsplash URLs are served from the locally bundled copy (offline-safe)
+            var legacy = Regex.Match(fileName, @"images\.unsplash\.com/(photo-[0-9a-f-]+)", RegexOptions.IgnoreCase);
+            if (legacy.Success)
+                return $"/images/properties/{legacy.Groups[1].Value}.jpg";
 
             if (fileName.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                 fileName.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
@@ -334,42 +615,239 @@ namespace AirbnbBooking
         public string GetActiveCurrency() => _http.HttpContext?.Request.Cookies["StayNest_Currency"] ?? "MYR";
 
         // =====================================================================
-        // 6. AES-256 Data-at-Rest Encryption & Bank Account Masking
+        // 6. AES-256 Data-at-Rest Encryption (Random IV per call) & Masking
         // =====================================================================
+        private byte[] GetEncryptionKey()
+        {
+            string? configured = _config["Security:EncryptionKey"];
+            if (!string.IsNullOrWhiteSpace(configured))
+            {
+                byte[] utf8 = Encoding.UTF8.GetBytes(configured);
+                return utf8.Length == 32 ? utf8 : SHA256.HashData(utf8);
+            }
+
+            string appData = Path.Combine(_env.ContentRootPath, "App_Data");
+            string keyFile = Path.Combine(appData, "encryption.key");
+            lock (_keyFileLock)
+            {
+                if (!Directory.Exists(appData))
+                    Directory.CreateDirectory(appData);
+
+                if (File.Exists(keyFile))
+                {
+                    byte[] existing = File.ReadAllBytes(keyFile);
+                    if (existing.Length == 32) return existing;
+                }
+
+                byte[] generated = RandomNumberGenerator.GetBytes(32);
+                File.WriteAllBytes(keyFile, generated);
+                return generated;
+            }
+        }
+
+        private const string AuthenticatedCipherPrefix = "v2:";
+
+        private static byte[] DeriveSubKey(byte[] masterKey, string purpose)
+        {
+            byte[] purposeBytes = Encoding.UTF8.GetBytes(purpose);
+            byte[] combined = new byte[masterKey.Length + purposeBytes.Length];
+            Buffer.BlockCopy(masterKey, 0, combined, 0, masterKey.Length);
+            Buffer.BlockCopy(purposeBytes, 0, combined, masterKey.Length, purposeBytes.Length);
+            return SHA256.HashData(combined);
+        }
+
         public string Encrypt(string plainText)
         {
             if (string.IsNullOrEmpty(plainText)) return "";
+            byte[] masterKey = GetEncryptionKey();
+            byte[] encKey = DeriveSubKey(masterKey, "aes-enc");
+            byte[] macKey = DeriveSubKey(masterKey, "hmac-auth");
+
             using var aes = Aes.Create();
-            aes.Key = EncryptionKey;
-            aes.IV = EncryptionIV;
-            using var encryptor = aes.CreateEncryptor(aes.Key, aes.IV);
-            using var ms = new MemoryStream();
-            using (var cs = new CryptoStream(ms, encryptor, CryptoStreamMode.Write))
-            using (var sw = new StreamWriter(cs))
+            aes.Key = encKey;
+            aes.GenerateIV(); // Cryptographically random 16-byte IV per ciphertext
+
+            byte[] cipherBytes;
+            using (var encryptor = aes.CreateEncryptor(aes.Key, aes.IV))
+            using (var ms = new MemoryStream())
             {
-                sw.Write(plainText);
+                using (var cs = new CryptoStream(ms, encryptor, CryptoStreamMode.Write))
+                using (var sw = new StreamWriter(cs))
+                {
+                    sw.Write(plainText);
+                }
+                cipherBytes = ms.ToArray();
             }
-            return Convert.ToBase64String(ms.ToArray());
+
+            // Encrypt-then-MAC: IV (16) || Ciphertext -> HMAC-SHA256 (32)
+            byte[] ivAndCipher = new byte[aes.IV.Length + cipherBytes.Length];
+            Buffer.BlockCopy(aes.IV, 0, ivAndCipher, 0, aes.IV.Length);
+            Buffer.BlockCopy(cipherBytes, 0, ivAndCipher, aes.IV.Length, cipherBytes.Length);
+
+            byte[] tag = HMACSHA256.HashData(macKey, ivAndCipher);
+            byte[] payload = new byte[aes.IV.Length + tag.Length + cipherBytes.Length];
+            Buffer.BlockCopy(aes.IV, 0, payload, 0, aes.IV.Length);
+            Buffer.BlockCopy(tag, 0, payload, aes.IV.Length, tag.Length);
+            Buffer.BlockCopy(cipherBytes, 0, payload, aes.IV.Length + tag.Length, cipherBytes.Length);
+
+            return AuthenticatedCipherPrefix + Convert.ToBase64String(payload);
+        }
+
+        private bool TryDecryptAuthenticatedV2(string cipherText, out string plainText)
+        {
+            plainText = "";
+            if (!cipherText.StartsWith(AuthenticatedCipherPrefix, StringComparison.Ordinal))
+                return false;
+
+            try
+            {
+                byte[] payload = Convert.FromBase64String(cipherText[AuthenticatedCipherPrefix.Length..]);
+                // Minimum: 16-byte IV + 32-byte HMAC + 16-byte AES block = 64 bytes
+                if (payload.Length < 64 || (payload.Length - 48) % 16 != 0)
+                    return false;
+
+                byte[] masterKey = GetEncryptionKey();
+                byte[] encKey = DeriveSubKey(masterKey, "aes-enc");
+                byte[] macKey = DeriveSubKey(masterKey, "hmac-auth");
+
+                ReadOnlySpan<byte> iv = payload.AsSpan(0, 16);
+                ReadOnlySpan<byte> tag = payload.AsSpan(16, 32);
+                ReadOnlySpan<byte> cipherBytes = payload.AsSpan(48);
+
+                byte[] ivAndCipher = new byte[16 + cipherBytes.Length];
+                iv.CopyTo(ivAndCipher);
+                cipherBytes.CopyTo(ivAndCipher.AsSpan(16));
+
+                byte[] expectedTag = HMACSHA256.HashData(macKey, ivAndCipher);
+                if (!CryptographicOperations.FixedTimeEquals(tag, expectedTag))
+                    return false;
+
+                using var aes = Aes.Create();
+                aes.Key = encKey;
+                aes.IV = iv.ToArray();
+
+                using var decryptor = aes.CreateDecryptor(aes.Key, aes.IV);
+                using var ms = new MemoryStream(payload, 48, payload.Length - 48);
+                using var cs = new CryptoStream(ms, decryptor, CryptoStreamMode.Read);
+                using var sr = new StreamReader(cs);
+                plainText = sr.ReadToEnd();
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool TryDecryptRandomIv(string cipherText, out string plainText)
+        {
+            plainText = "";
+            try
+            {
+                byte[] fullBuffer = Convert.FromBase64String(cipherText);
+                // Minimum size: 16-byte IV + 16-byte AES block; ciphertext portion must be block-aligned
+                if (fullBuffer.Length < 32 || (fullBuffer.Length - 16) % 16 != 0)
+                    return false;
+
+                using var aes = Aes.Create();
+                aes.Key = GetEncryptionKey();
+                aes.IV = fullBuffer[..16];
+
+                using var decryptor = aes.CreateDecryptor(aes.Key, aes.IV);
+                using var ms = new MemoryStream(fullBuffer, 16, fullBuffer.Length - 16);
+                using var cs = new CryptoStream(ms, decryptor, CryptoStreamMode.Read);
+                using var sr = new StreamReader(cs);
+                plainText = sr.ReadToEnd();
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool TryDecryptLegacy(string cipherText, out string plainText)
+        {
+            plainText = "";
+            string? legacyKeyStr = _config["Security:LegacyEncryptionKey"];
+            string? legacyIvStr = _config["Security:LegacyEncryptionIV"];
+            if (string.IsNullOrWhiteSpace(legacyKeyStr) || string.IsNullOrWhiteSpace(legacyIvStr))
+                return false;
+
+            try
+            {
+                byte[] legacyKey = Encoding.UTF8.GetBytes(legacyKeyStr);
+                byte[] legacyIv = Encoding.UTF8.GetBytes(legacyIvStr);
+                if (legacyKey.Length != 32 || legacyIv.Length != 16)
+                    return false;
+
+                byte[] buffer = Convert.FromBase64String(cipherText);
+                if (buffer.Length == 0 || buffer.Length % 16 != 0)
+                    return false;
+
+                using var aes = Aes.Create();
+                aes.Key = legacyKey;
+                aes.IV = legacyIv;
+                using var decryptor = aes.CreateDecryptor(aes.Key, aes.IV);
+                using var ms = new MemoryStream(buffer);
+                using var cs = new CryptoStream(ms, decryptor, CryptoStreamMode.Read);
+                using var sr = new StreamReader(cs);
+                plainText = sr.ReadToEnd();
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public string Decrypt(string cipherText)
         {
             if (string.IsNullOrEmpty(cipherText)) return "";
-            try
+            if (TryDecryptAuthenticatedV2(cipherText, out string v2Plain))
+                return v2Plain;
+
+            if (TryDecryptLegacy(cipherText, out string legacyPlain))
+                return legacyPlain;
+
+            if (TryDecryptRandomIv(cipherText, out string v1Plain))
+                return v1Plain;
+
+            return cipherText;
+        }
+
+        /// <summary>
+        /// Automatically upgrades any pre-existing seeded records encrypted with legacy static-IV
+        /// or unauthenticated formats into the authenticated random-IV v2 AES-256 format on startup.
+        /// </summary>
+        public async Task MigrateLegacyEncryptedBankAccountsAsync(DB db)
+        {
+            var usersWithBank = await db.Users
+                .Where(u => !string.IsNullOrEmpty(u.BankAccountNumberEncrypted))
+                .ToListAsync();
+
+            bool changed = false;
+            foreach (var u in usersWithBank)
             {
-                using var aes = Aes.Create();
-                aes.Key = EncryptionKey;
-                aes.IV = EncryptionIV;
-                using var decryptor = aes.CreateDecryptor(aes.Key, aes.IV);
-                byte[] buffer = Convert.FromBase64String(cipherText);
-                using var ms = new MemoryStream(buffer);
-                using var cs = new CryptoStream(ms, decryptor, CryptoStreamMode.Read);
-                using var sr = new StreamReader(cs);
-                return sr.ReadToEnd();
+                string enc = u.BankAccountNumberEncrypted!;
+                if (TryDecryptAuthenticatedV2(enc, out _))
+                    continue;
+
+                if (TryDecryptLegacy(enc, out string legacyPlain))
+                {
+                    u.BankAccountNumberEncrypted = Encrypt(legacyPlain);
+                    changed = true;
+                }
+                else if (TryDecryptRandomIv(enc, out string v1Plain))
+                {
+                    u.BankAccountNumberEncrypted = Encrypt(v1Plain);
+                    changed = true;
+                }
             }
-            catch
+
+            if (changed)
             {
-                return cipherText;
+                await db.SaveChangesAsync();
             }
         }
 
@@ -478,7 +956,8 @@ namespace AirbnbBooking
             string details,
             string severity = "Info",
             string? entityName = null,
-            int? entityId = null)
+            int? entityId = null,
+            bool saveChanges = true)
         {
             try
             {
@@ -496,7 +975,10 @@ namespace AirbnbBooking
                     Timestamp = DateTime.Now
                 };
                 db.AuditLogs.Add(log);
-                db.SaveChanges();
+                if (saveChanges)
+                {
+                    db.SaveChanges();
+                }
             }
             catch
             {
@@ -504,7 +986,7 @@ namespace AirbnbBooking
             }
         }
 
-        public void CreateNotification(DB db, int userId, string title, string message, string type, string? linkUrl = null)
+        public void CreateNotification(DB db, int userId, string title, string message, string type, string? linkUrl = null, bool saveChanges = true)
         {
             try
             {
@@ -518,7 +1000,10 @@ namespace AirbnbBooking
                     IsRead = false,
                     CreatedAt = DateTime.Now
                 });
-                db.SaveChanges();
+                if (saveChanges)
+                {
+                    db.SaveChanges();
+                }
             }
             catch
             {

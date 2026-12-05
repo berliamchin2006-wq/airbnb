@@ -1,3 +1,4 @@
+@model BatchImportViewModel
 @{
     ViewData["Title"] = "CSV Batch Import";
 }
@@ -5,18 +6,40 @@
     <div class="sn-card p-4 p-md-5">
         <span class="sn-eyebrow">Module 2 · Batch Insert</span>
         <h2 class="fw-bold mt-2 mb-2">Batch Import Listings via CSV</h2>
-        <p class="small text-muted mb-3">Upload a comma-separated CSV file to publish multiple property listings at once.</p>
+        <p class="small text-muted mb-3">Upload a comma-separated CSV file (RFC-4180 quoted commas supported) to publish multiple property listings at once.</p>
 
         <div class="sn-soft-box p-3 small font-monospace mb-4">
             Title,PropertyType,Address,City,State,Postcode,BaseNightlyRate,MaxGuests,Description<br />
-            Bangsar South Cozy Studio,Studio,8 Jalan Kerinchi,Kuala Lumpur,Kuala Lumpur,59200,190,2,Modern urban studio near LRT.
+            Bangsar South Cozy Studio,Studio,"8, Jalan Kerinchi, Bangsar South",Kuala Lumpur,Kuala Lumpur,59200,190,2,"Modern urban studio near LRT with skyline views."
         </div>
+
+        @if (Model.ImportedCount > 0)
+        {
+            <div class="alert sn-alert sn-alert-success small mb-3">
+                Imported <strong>@Model.ImportedCount</strong> valid listing(s). <a asp-action="MyProperties" class="fw-semibold">View My Listings →</a>
+            </div>
+        }
+
+        @if (Model.RowErrors.Any())
+        {
+            <div class="alert sn-alert sn-alert-danger small mb-3" role="alert">
+                <div class="fw-bold mb-1">Skipped Row Validation Errors (@Model.RowErrors.Count):</div>
+                <ul class="mb-0 ps-3">
+                    @foreach (var err in Model.RowErrors)
+                    {
+                        <li>@err</li>
+                    }
+                </ul>
+            </div>
+        }
 
         <form asp-action="BatchImport" method="post" enctype="multipart/form-data">
             @Html.AntiForgeryToken()
+            <div asp-validation-summary="ModelOnly" class="text-danger small mb-3"></div>
             <div class="mb-3">
-                <label class="form-label small fw-semibold">Choose CSV File (.csv)</label>
-                <input type="file" name="csvFile" accept=".csv" class="form-control" required />
+                <label asp-for="CsvFile" class="form-label small fw-semibold"></label>
+                <input asp-for="CsvFile" type="file" accept=".csv,text/csv" class="form-control" />
+                <span asp-validation-for="CsvFile" class="text-danger small"></span>
             </div>
             <div class="d-flex gap-2">
                 <button type="submit" class="btn sn-btn-primary">Upload &amp; Import Listings</button>
@@ -25,3 +48,4 @@
         </form>
     </div>
 </div>
+@section Scripts { <partial name="_ValidationScriptsPartial" /> }

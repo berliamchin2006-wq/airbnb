@@ -9,7 +9,7 @@
             <span class="sn-eyebrow">Module 1 · Account &amp; Verification</span>
             <h2 class="fw-bold mt-1 mb-0">Profile &amp; Payout Security</h2>
         </div>
-        <a asp-action="Sessions" class="btn sn-btn-ghost btn-sm"><i class="bi bi-laptop me-1"></i>Manage Rotating Sessions</a>
+        <a asp-action="Sessions" class="btn sn-btn-ghost btn-sm"><i class="bi bi-laptop me-1"></i>Signed-In Devices</a>
     </div>
 
     <div class="row g-4">
@@ -17,7 +17,10 @@
             <form asp-action="Profile" method="post" enctype="multipart/form-data" class="sn-card p-4">
                 @Html.AntiForgeryToken()
                 <input type="hidden" asp-for="WebcamPhotoBase64" id="webcamBase64Input" />
-                <div asp-validation-summary="ModelOnly" class="text-danger small mb-3"></div>
+                @if ((ViewData["ActiveForm"] as string ?? "Profile") == "Profile")
+                {
+                    <div asp-validation-summary="ModelOnly" class="text-danger small mb-3"></div>
+                }
 
                 <!-- Avatar + Webcam / Crop Photo Studio -->
                 <div class="d-flex flex-wrap align-items-center gap-4 pb-4 mb-4 border-bottom">
@@ -32,29 +35,43 @@
                         <div class="d-flex flex-wrap gap-2">
                             <label class="btn btn-sm sn-btn-ghost mb-0">
                                 <i class="bi bi-upload me-1"></i>Upload Photo
-                                <input asp-for="ProfilePhotoFile" type="file" accept="image/*" class="d-none" id="filePhotoInput" />
+                                <input asp-for="ProfilePhotoFile" type="file" accept="image/jpeg,image/png,image/webp" class="d-none" id="filePhotoInput" />
                             </label>
                             <button type="button" class="btn btn-sm sn-btn-ghost" data-bs-toggle="modal" data-bs-target="#webcamModal">
                                 <i class="bi bi-camera-video me-1"></i>Webcam Capture &amp; Crop
                             </button>
                         </div>
+                        <span asp-validation-for="ProfilePhotoFile" class="text-danger small d-block mt-1"></span>
+                        <span asp-validation-for="WebcamPhotoBase64" class="text-danger small d-block mt-1"></span>
                     </div>
                 </div>
 
                 <div class="row g-3">
-                    <div class="col-md-6">
+                    <div class="col-md-5">
                         <label asp-for="FullName" class="form-label small fw-semibold"></label>
                         <input asp-for="FullName" class="form-control" />
                         <span asp-validation-for="FullName" class="text-danger small"></span>
                     </div>
-                    <div class="col-md-6">
+                    <div class="col-md-7">
                         <label asp-for="PhoneNumber" class="form-label small fw-semibold"></label>
-                        <input asp-for="PhoneNumber" class="form-control" />
-                        <span asp-validation-for="PhoneNumber" class="text-danger small"></span>
+                        <div class="sn-phone-row">
+                            <div class="sn-phone-country-wrap">
+                                <select asp-for="PhoneCountry" class="form-select" data-phone-country-select aria-label="Phone region format">
+                                    <option value="MY">MY (+60)</option>
+                                    <option value="SG">SG (+65)</option>
+                                    <option value="US">US (+1)</option>
+                                </select>
+                            </div>
+                            <input asp-for="PhoneNumber" class="form-control" inputmode="tel" autocomplete="tel" data-phone-hint-target="profilePhoneHint" />
+                        </div>
+                        <div id="profilePhoneHint" class="form-text small">Malaysia (+60): e.g. 012-3456789, 011-22334455, or +60 12-345 6789</div>
+                        <span asp-validation-for="PhoneCountry" class="text-danger small d-block"></span>
+                        <span asp-validation-for="PhoneNumber" class="text-danger small d-block"></span>
                     </div>
                     <div class="col-12">
                         <label asp-for="Bio" class="form-label small fw-semibold"></label>
                         <textarea asp-for="Bio" class="form-control" rows="3" placeholder="Tell hosts or guests a little about yourself..."></textarea>
+                        <span asp-validation-for="Bio" class="text-danger small"></span>
                     </div>
                     <div class="col-md-6">
                         <label asp-for="ThemePreference" class="form-label small fw-semibold"></label>
@@ -81,7 +98,16 @@
                     {
                         <div class="small text-muted mb-2"><em>Admin note: @Model.IdentityNotes</em></div>
                     }
-                    <input asp-for="IdDocumentFile" type="file" accept="image/*" class="form-control form-control-sm" />
+                    @if (!string.IsNullOrEmpty(Model.CurrentIdDocumentPhoto))
+                    {
+                        <div class="small mb-2">
+                            <a asp-controller="Account" asp-action="ViewIdentityDocument" asp-route-userId="@Model.UserId" target="_blank" class="text-decoration-none sn-link-accent fw-semibold">
+                                <i class="bi bi-file-earmark-lock me-1"></i>View Submitted Protected Document
+                            </a>
+                        </div>
+                    }
+                    <input asp-for="IdDocumentFile" type="file" accept="image/jpeg,image/png,image/webp" class="form-control form-control-sm" />
+                    <span asp-validation-for="IdDocumentFile" class="text-danger small d-block mt-1"></span>
                 </div>
 
                 <!-- AES-256 Encrypted Banking Details -->
@@ -96,14 +122,17 @@
                             <div class="col-md-4">
                                 <label asp-for="BankName" class="form-label small"></label>
                                 <input asp-for="BankName" class="form-control form-control-sm" placeholder="Maybank / CIMB" />
+                                <span asp-validation-for="BankName" class="text-danger small"></span>
                             </div>
                             <div class="col-md-4">
                                 <label asp-for="BankHolderName" class="form-label small"></label>
                                 <input asp-for="BankHolderName" class="form-control form-control-sm" />
+                                <span asp-validation-for="BankHolderName" class="text-danger small"></span>
                             </div>
                             <div class="col-md-4">
                                 <label asp-for="BankAccountNumber" class="form-label small"></label>
                                 <input asp-for="BankAccountNumber" class="form-control form-control-sm" placeholder="Leave blank to keep existing" />
+                                <span asp-validation-for="BankAccountNumber" class="text-danger small"></span>
                             </div>
                         </div>
                     </div>
@@ -117,22 +146,7 @@
         <div class="col-lg-4">
             <div class="sn-card p-4">
                 <h5 class="fw-bold mb-3"><i class="bi bi-key me-2 text-danger"></i>Change Password</h5>
-                <form asp-action="ChangePassword" method="post">
-                    @Html.AntiForgeryToken()
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold">Current Password</label>
-                        <input name="CurrentPassword" type="password" class="form-control" required />
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold">New Password</label>
-                        <input name="NewPassword" type="password" class="form-control" required minlength="8" />
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold">Confirm New Password</label>
-                        <input name="ConfirmNewPassword" type="password" class="form-control" required minlength="8" />
-                    </div>
-                    <button type="submit" class="btn sn-btn-dark w-100">Update Password</button>
-                </form>
+                <partial name="_ChangePasswordForm" model="Model.ChangePasswordForm" />
             </div>
         </div>
     </div>
@@ -178,6 +192,7 @@
         });
 
         document.getElementById('btnStartCam')?.addEventListener('click', async () => {
+            stopWebcamStream();
             try {
                 camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 480, height: 480 } });
                 document.getElementById('camVideo').srcObject = camStream;
@@ -222,12 +237,23 @@
             img.src = lastSnapshot;
         });
 
+        function stopWebcamStream() {
+            if (camStream) {
+                camStream.getTracks().forEach(t => t.stop());
+                camStream = null;
+            }
+            const video = document.getElementById('camVideo');
+            if (video) video.srcObject = null;
+        }
+
         document.getElementById('btnUseSnap')?.addEventListener('click', () => {
             if (lastSnapshot) {
                 document.getElementById('avatarPreview').src = lastSnapshot;
                 document.getElementById('webcamBase64Input').value = lastSnapshot;
             }
-            if (camStream) camStream.getTracks().forEach(t => t.stop());
+            stopWebcamStream();
         });
+
+        document.getElementById('webcamModal')?.addEventListener('hidden.bs.modal', stopWebcamStream);
     </script>
 }

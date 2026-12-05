@@ -3,7 +3,7 @@
     ViewData["Title"] = "Edit Listing & Seasonal Rates";
 }
 <div class="container-xl py-4" style="max-width:1040px">
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
         <div>
             <span class="sn-eyebrow">Module 2 · Manage Listing #@Model.Id</span>
             <h2 class="fw-bold mt-1 mb-0">@Model.Title</h2>
@@ -14,13 +14,48 @@
         </div>
     </div>
 
+    <!-- Listing Visibility Status Bar (Direct Publish / Unpublish Button) -->
+    <div class="sn-card p-3 px-4 mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div class="d-flex align-items-center gap-3">
+            <span class="sn-status @(Model.IsActive ? "sn-status-Verified" : "sn-status-Unverified")">
+                <i class="bi @(Model.IsActive ? "bi-globe2" : "bi-eye-slash")" aria-hidden="true"></i>
+                @(Model.IsActive ? "Published" : "Draft (Hidden)")
+            </span>
+            <span class="small text-muted">
+                @(Model.IsActive
+                    ? "Your listing is live on Explore and open for guest bookings."
+                    : "Your listing is saved as a draft and hidden from guests until you publish it.")
+            </span>
+        </div>
+        <form asp-action="TogglePublish" method="post" class="m-0">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="id" value="@Model.Id" />
+            <input type="hidden" name="returnTo" value="edit" />
+            @if (Model.IsActive)
+            {
+                <button type="submit" class="btn sn-btn-ghost btn-sm">
+                    <i class="bi bi-eye-slash me-1" aria-hidden="true"></i>Unpublish Listing
+                </button>
+            }
+            else
+            {
+                <button type="submit" class="btn sn-btn-primary btn-sm">
+                    <i class="bi bi-rocket-takeoff me-1" aria-hidden="true"></i>Publish Listing
+                </button>
+            }
+        </form>
+    </div>
+
     <div class="row g-4">
         <!-- Main Listing Form -->
         <div class="col-lg-8">
             <form asp-action="Edit" method="post" enctype="multipart/form-data" class="sn-card p-4">
                 @Html.AntiForgeryToken()
                 <input type="hidden" asp-for="Id" />
-                <div asp-validation-summary="ModelOnly" class="text-danger small mb-3"></div>
+                @if ((ViewData["ActiveForm"] as string ?? "Edit") == "Edit")
+                {
+                    <div asp-validation-summary="ModelOnly" class="text-danger small mb-3"></div>
+                }
 
                 <div class="row g-3">
                     <div class="col-md-8">
@@ -36,34 +71,42 @@
                                 <option value="@t" selected="@(Model.PropertyType == t)">@t</option>
                             }
                         </select>
+                        <span asp-validation-for="PropertyType" class="text-danger small"></span>
                     </div>
                     <div class="col-12">
                         <label asp-for="Description" class="form-label small fw-semibold"></label>
                         <textarea asp-for="Description" rows="4" class="form-control"></textarea>
+                        <span asp-validation-for="Description" class="text-danger small"></span>
                     </div>
                     <div class="col-md-6">
                         <label asp-for="Address" class="form-label small fw-semibold"></label>
                         <input asp-for="Address" class="form-control" />
+                        <span asp-validation-for="Address" class="text-danger small"></span>
                     </div>
                     <div class="col-md-2">
                         <label asp-for="City" class="form-label small fw-semibold"></label>
                         <input asp-for="City" class="form-control" />
+                        <span asp-validation-for="City" class="text-danger small"></span>
                     </div>
                     <div class="col-md-2">
                         <label asp-for="State" class="form-label small fw-semibold"></label>
                         <input asp-for="State" class="form-control" />
+                        <span asp-validation-for="State" class="text-danger small"></span>
                     </div>
                     <div class="col-md-2">
                         <label asp-for="Postcode" class="form-label small fw-semibold"></label>
                         <input asp-for="Postcode" class="form-control" />
+                        <span asp-validation-for="Postcode" class="text-danger small"></span>
                     </div>
                     <div class="col-md-6">
                         <label asp-for="Latitude" class="form-label small fw-semibold"></label>
                         <input asp-for="Latitude" id="editLat" class="form-control form-control-sm" />
+                        <span asp-validation-for="Latitude" class="text-danger small"></span>
                     </div>
                     <div class="col-md-6">
                         <label asp-for="Longitude" class="form-label small fw-semibold"></label>
                         <input asp-for="Longitude" id="editLng" class="form-control form-control-sm" />
+                        <span asp-validation-for="Longitude" class="text-danger small"></span>
                     </div>
                     <div class="col-12">
                         <div id="editMap" style="height:220px;border-radius:12px;"></div>
@@ -71,30 +114,37 @@
                     <div class="col-3">
                         <label asp-for="MaxGuests" class="form-label small fw-semibold"></label>
                         <input asp-for="MaxGuests" class="form-control" />
+                        <span asp-validation-for="MaxGuests" class="text-danger small"></span>
                     </div>
                     <div class="col-3">
                         <label asp-for="Bedrooms" class="form-label small fw-semibold"></label>
                         <input asp-for="Bedrooms" class="form-control" />
+                        <span asp-validation-for="Bedrooms" class="text-danger small"></span>
                     </div>
                     <div class="col-3">
                         <label asp-for="Beds" class="form-label small fw-semibold"></label>
                         <input asp-for="Beds" class="form-control" />
+                        <span asp-validation-for="Beds" class="text-danger small"></span>
                     </div>
                     <div class="col-3">
                         <label asp-for="Bathrooms" class="form-label small fw-semibold"></label>
                         <input asp-for="Bathrooms" class="form-control" />
+                        <span asp-validation-for="Bathrooms" class="text-danger small"></span>
                     </div>
                     <div class="col-md-3">
                         <label asp-for="BaseNightlyRate" class="form-label small fw-semibold"></label>
                         <input asp-for="BaseNightlyRate" class="form-control" />
+                        <span asp-validation-for="BaseNightlyRate" class="text-danger small"></span>
                     </div>
                     <div class="col-md-3">
                         <label asp-for="CustomWeekendRate" class="form-label small fw-semibold"></label>
                         <input asp-for="CustomWeekendRate" class="form-control" />
+                        <span asp-validation-for="CustomWeekendRate" class="text-danger small"></span>
                     </div>
                     <div class="col-md-3">
                         <label asp-for="CleaningFee" class="form-label small fw-semibold"></label>
                         <input asp-for="CleaningFee" class="form-control" />
+                        <span asp-validation-for="CleaningFee" class="text-danger small"></span>
                     </div>
                     <div class="col-md-3">
                         <label asp-for="CancellationPolicy" class="form-label small fw-semibold"></label>
@@ -103,10 +153,12 @@
                             <option value="Moderate">Moderate</option>
                             <option value="Strict">Strict</option>
                         </select>
+                        <span asp-validation-for="CancellationPolicy" class="text-danger small"></span>
                     </div>
                     <div class="col-12">
                         <label asp-for="HouseRules" class="form-label small fw-semibold"></label>
                         <textarea asp-for="HouseRules" rows="2" class="form-control"></textarea>
+                        <span asp-validation-for="HouseRules" class="text-danger small"></span>
                     </div>
                     <div class="col-12">
                         <label class="form-label small fw-semibold">Amenities</label>
@@ -125,14 +177,9 @@
                         </div>
                     </div>
                     <div class="col-12">
-                        <label class="form-label small fw-semibold">Add More Gallery Photos</label>
-                        <input asp-for="Photos" type="file" multiple accept="image/*" class="form-control form-control-sm" />
-                    </div>
-                    <div class="col-12">
-                        <div class="form-check">
-                            <input asp-for="IsActive" class="form-check-input" />
-                            <label asp-for="IsActive" class="form-check-label small fw-semibold">Listing is Published &amp; Bookable</label>
-                        </div>
+                        <label asp-for="Photos" class="form-label small fw-semibold">Add More Gallery Photos</label>
+                        <input asp-for="Photos" type="file" multiple accept="image/jpeg,image/png,image/webp" class="form-control form-control-sm" />
+                        <span asp-validation-for="Photos" class="text-danger small d-block mt-1"></span>
                     </div>
                 </div>
                 <button type="submit" class="btn sn-btn-primary mt-4 px-4">Save Changes</button>
@@ -198,38 +245,18 @@
                     </div>
                 }
 
-                <form asp-action="AddSeasonalRate" method="post" class="border-top pt-3 mt-3">
-                    @Html.AntiForgeryToken()
-                    <input type="hidden" name="PropertyId" value="@Model.Id" />
-                    <div class="mb-2">
-                        <input name="SeasonName" class="form-control form-control-sm" placeholder="Season name (e.g. CNY Peak)" required />
-                    </div>
-                    <div class="row g-2 mb-2">
-                        <div class="col-6">
-                            <label class="small text-muted">Start</label>
-                            <input name="StartDate" type="date" class="form-control form-control-sm" value="@DateTime.Today.AddDays(20).ToString("yyyy-MM-dd")" required />
-                        </div>
-                        <div class="col-6">
-                            <label class="small text-muted">End</label>
-                            <input name="EndDate" type="date" class="form-control form-control-sm" value="@DateTime.Today.AddDays(28).ToString("yyyy-MM-dd")" required />
-                        </div>
-                    </div>
-                    <div class="mb-2">
-                        <input name="NightlyRate" type="number" step="0.01" min="20" class="form-control form-control-sm" placeholder="Nightly Rate (RM)" required />
-                    </div>
-                    <button type="submit" class="btn sn-btn-dark btn-sm w-100">Add Seasonal Rate</button>
-                </form>
+                <partial name="_SeasonalRateForm" model="Model.NewSeasonalRate" />
             </div>
         </div>
     </div>
 </div>
 
 @section Styles {
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="~/lib/leaflet/leaflet.css" />
 }
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="~/lib/leaflet/leaflet.js"></script>
     <script>
         const eMap = L.map('editMap').setView([@Model.Latitude, @Model.Longitude], 13);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OSM' }).addTo(eMap);

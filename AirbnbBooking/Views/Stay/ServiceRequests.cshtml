@@ -1,9 +1,10 @@
-@model List<ServiceRequest>
+@model ServiceRequestsPageViewModel
 @inject Helper Helper
 @{
     ViewData["Title"] = "In-Stay Service Requests & Issues";
     string role = Helper.GetCurrentUserRole();
-    var guestBookings = ViewBag.GuestBookings as List<Booking> ?? [];
+    var guestBookings = Model.GuestBookings;
+    ViewData["GuestBookings"] = guestBookings;
 }
 <div class="container-xl py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
@@ -21,63 +22,17 @@
             <div class="col-lg-4">
                 <div class="sn-card p-4">
                     <h5 class="fw-bold mb-3"><i class="bi bi-plus-circle text-danger me-2"></i>Log Service Request</h5>
-                    <form asp-action="CreateRequest" method="post" enctype="multipart/form-data">
-                        @Html.AntiForgeryToken()
-                        <div class="mb-2">
-                            <label class="form-label small fw-semibold">Stay / Booking</label>
-                            <select name="BookingId" class="form-select form-select-sm" required>
-                                @foreach (var b in guestBookings)
-                                {
-                                    <option value="@b.Id">@b.BookingReference — @b.Property.Title</option>
-                                }
-                            </select>
-                        </div>
-                        <div class="row g-2 mb-2">
-                            <div class="col-7">
-                                <label class="form-label small fw-semibold">Category</label>
-                                <select name="Category" class="form-select form-select-sm">
-                                    <option>Housekeeping</option>
-                                    <option>Extra Amenities</option>
-                                    <option>Air-Conditioning</option>
-                                    <option>Wi-Fi &amp; Tech</option>
-                                    <option>Plumbing</option>
-                                    <option>Safety / Dispute</option>
-                                </select>
-                            </div>
-                            <div class="col-5">
-                                <label class="form-label small fw-semibold">Priority</label>
-                                <select name="Priority" class="form-select form-select-sm">
-                                    <option>Low</option>
-                                    <option selected>Medium</option>
-                                    <option>High</option>
-                                    <option>Urgent</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="mb-2">
-                            <label class="form-label small fw-semibold">Summary</label>
-                            <input name="IssueTitle" class="form-control form-control-sm" placeholder="e.g. Extra towels or AC remote" required minlength="4" />
-                        </div>
-                        <div class="mb-2">
-                            <label class="form-label small fw-semibold">Details</label>
-                            <textarea name="Description" rows="3" class="form-control form-control-sm" required minlength="10"></textarea>
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label small fw-semibold">Photo Proof (Optional)</label>
-                            <input name="PhotoProofFile" type="file" accept="image/*" class="form-control form-control-sm" />
-                        </div>
-                        <button type="submit" class="btn sn-btn-primary btn-sm w-100">Submit Request</button>
-                    </form>
+                    <partial name="_ServiceRequestForm" model="Model.NewRequest" />
                 </div>
             </div>
         }
 
         <div class="@(guestBookings.Any() ? "col-lg-8" : "col-12")">
-            @if (!Model.Any())
+            @if (!Model.Requests.Any())
             {
                 <div class="sn-card p-5 text-center text-muted">No service requests logged yet.</div>
             }
-            @foreach (var sr in Model)
+            @foreach (var sr in Model.Requests)
             {
                 <div class="sn-card p-4 mb-3">
                     <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
@@ -117,11 +72,11 @@
                             </div>
                             <div class="col-md-5">
                                 <label class="small text-muted">Response / Resolution</label>
-                                <input name="hostResponse" value="@sr.HostResponse" class="form-control form-control-sm" placeholder="Update guest..." />
+                                <input name="hostResponse" value="@sr.HostResponse" maxlength="1000" class="form-control form-control-sm" placeholder="Update guest..." />
                             </div>
                             <div class="col-md-2">
                                 <label class="small text-muted">Cost (RM)</label>
-                                <input name="repairCost" type="number" step="0.01" value="@sr.RepairCost" class="form-control form-control-sm" />
+                                <input name="repairCost" type="number" min="0" max="999999.99" step="0.01" value="@sr.RepairCost" class="form-control form-control-sm" />
                             </div>
                             <div class="col-md-2">
                                 <button type="submit" class="btn sn-btn-dark btn-sm w-100">Update</button>
@@ -133,3 +88,84 @@
         </div>
     </div>
 </div>
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <script>
+        (function () {
+            const catSel = document.getElementById('srCategorySelect');
+            const priSel = document.getElementById('srPrioritySelect');
+            const titleInp = document.getElementById('srIssueTitleInput');
+            const guideEl = document.getElementById('srGuideText');
+            const badgeEl = document.getElementById('srSuggestedBadge');
+            const presets = document.querySelectorAll('.sn-sr-preset');
+            if (!catSel || !priSel) return;
+
+            const CATEGORY_DEFAULTS = {
+                'Housekeeping': { priority: 'Low', note: 'Extra towels, fresh linens, or cleaning are usually Low urgency (handled anytime today).' },
+                'Extra Amenities': { priority: 'Low', note: 'Adding an extra bed, pillows, or kitchen items is usually Low urgency unless needed urgently tonight.' },
+                'Wi-Fi & Tech': { priority: 'Medium', note: 'Wi-Fi or TV issues are usually Medium urgency (resolved within a few hours).' },
+                'Air-Conditioning': { priority: 'High', note: 'Air-conditioning issues affect comfort right away, so High urgency is recommended.' },
+                'Plumbing': { priority: 'Urgent', note: 'Active water leaks or blocked plumbing can damage the unit — Urgent is recommended (use High for minor drips).' },
+                'Safety / Dispute': { priority: 'Urgent', note: 'Door lock, security, or safety concerns are always Urgent and escalated immediately.' }
+            };
+
+            const PRIORITY_NOTES = {
+                'Low': 'Low — Handled whenever convenient today (e.g. extra bed, pillows, towels).',
+                'Medium': 'Medium — Host responds within a few hours (e.g. Wi-Fi, TV, minor appliance).',
+                'High': 'High — Affects your comfort during stay (e.g. AC not cooling, no hot water).',
+                'Urgent': 'Urgent — Immediate attention needed (e.g. water leak, door lock, safety concern).'
+            };
+
+            let lastAutoTitle = '';
+
+            function updateGuide(isRecommended) {
+                const def = CATEGORY_DEFAULTS[catSel.value];
+                const matchesRec = def && priSel.value === def.priority;
+                if (badgeEl) badgeEl.classList.toggle('d-none', !matchesRec);
+                if (guideEl) {
+                    guideEl.textContent = (isRecommended && def) ? def.note : (PRIORITY_NOTES[priSel.value] || '');
+                }
+            }
+
+            presets.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    presets.forEach(p => p.classList.remove('is-selected'));
+                    btn.classList.add('is-selected');
+
+                    const cat = btn.dataset.category;
+                    const pri = btn.dataset.priority;
+                    const presetTitle = btn.dataset.title || '';
+
+                    catSel.value = cat;
+                    priSel.value = pri;
+                    if (window.syncRoundedSelect) {
+                        window.syncRoundedSelect(catSel);
+                        window.syncRoundedSelect(priSel);
+                    }
+
+                    if (titleInp && (!titleInp.value.trim() || titleInp.value.trim() === lastAutoTitle)) {
+                        titleInp.value = presetTitle;
+                        lastAutoTitle = presetTitle;
+                    }
+                    updateGuide(true);
+                });
+            });
+
+            catSel.addEventListener('change', () => {
+                presets.forEach(p => p.classList.remove('is-selected'));
+                const def = CATEGORY_DEFAULTS[catSel.value];
+                if (def) {
+                    priSel.value = def.priority;
+                    if (window.syncRoundedSelect) window.syncRoundedSelect(priSel);
+                }
+                updateGuide(true);
+            });
+
+            priSel.addEventListener('change', () => {
+                updateGuide(false);
+            });
+
+            updateGuide(false);
+        })();
+    </script>
+}

@@ -101,16 +101,32 @@
                         <span>QR Code: <code>@b.QrCheckInToken</code></span>
                     </div>
                     <div class="mt-auto d-flex flex-wrap gap-2">
+                        @{
+                            bool canManageStay = Helper.IsOwnerOrAdmin(b.Property.HostId);
+                            bool isWithinStayWindow = DateTime.Today >= b.CheckInDate.Date && DateTime.Today <= b.CheckOutDate.Date;
+                        }
                         @if (b.Status == "Confirmed")
                         {
-                            <form asp-action="CheckIn" method="post" class="d-inline">
-                                @Html.AntiForgeryToken()
-                                <input type="hidden" name="bookingId" value="@b.Id" />
-                                <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-check2-circle me-1"></i>Check In</button>
-                            </form>
+                            @if (canManageStay)
+                            {
+                                if (isWithinStayWindow)
+                                {
+                                    <form asp-action="CheckIn" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="bookingId" value="@b.Id" />
+                                        <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-check2-circle me-1"></i>Check In</button>
+                                    </form>
+                                }
+                                else
+                                {
+                                    <span class="btn btn-outline-secondary btn-sm disabled" title="Check-in opens on scheduled arrival date">
+                                        <i class="bi bi-clock me-1"></i>Opens @b.CheckInDate.ToString("dd MMM")
+                                    </span>
+                                }
+                            }
                             <a asp-controller="Booking" asp-action="CheckInPass" asp-route-id="@b.Id" class="btn sn-btn-dark btn-sm"><i class="bi bi-qr-code me-1"></i>QR Pass</a>
                         }
-                        @if (b.Status == "CheckedIn")
+                        @if (b.Status == "CheckedIn" && canManageStay)
                         {
                             <form asp-action="CheckOut" method="post" class="d-inline">
                                 @Html.AntiForgeryToken()

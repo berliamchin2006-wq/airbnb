@@ -1,0 +1,79 @@
+@model BookingCreateViewModel
+@{
+    var p = (Property)ViewData["BookingProperty"]!;
+    string activeCurrency = (string?)ViewData["ActiveCurrency"] ?? "MYR";
+}
+<form asp-controller="Booking" asp-action="Create" method="post" id="bookingForm">
+    @Html.AntiForgeryToken()
+    <input type="hidden" asp-for="PropertyId" />
+    <div asp-validation-summary="ModelOnly" class="text-danger small mb-2"></div>
+
+    <div class="row g-2 mb-2">
+        <div class="col-6">
+            <label asp-for="CheckInDate" for="bkCheckIn" class="form-label small fw-semibold mb-1"></label>
+            <input asp-for="CheckInDate" type="date" id="bkCheckIn"
+                min="@DateTime.Today.ToString("yyyy-MM-dd")"
+                data-msg-min="Check-In must be today or a future date."
+                class="form-control form-control-sm" />
+            <span asp-validation-for="CheckInDate" class="text-danger small"></span>
+        </div>
+        <div class="col-6">
+            <label asp-for="CheckOutDate" for="bkCheckOut" class="form-label small fw-semibold mb-1"></label>
+            <input asp-for="CheckOutDate" type="date" id="bkCheckOut"
+                min="@DateTime.Today.AddDays(1).ToString("yyyy-MM-dd")"
+                data-msg-min="Check-out date must be after check-in date."
+                class="form-control form-control-sm" />
+            <span asp-validation-for="CheckOutDate" class="text-danger small"></span>
+        </div>
+    </div>
+
+    <div class="mb-2">
+        <label asp-for="GuestCount" for="bkGuests" class="form-label small fw-semibold mb-1">Guests (max @p.MaxGuests)</label>
+        <input asp-for="GuestCount" type="number" id="bkGuests" min="1" max="@p.MaxGuests"
+            data-msg-min="At least 1 guest is required."
+            data-msg-max="Maximum allowed guests for this property is @p.MaxGuests."
+            data-val-range="Guests must be between 1 and @p.MaxGuests."
+            data-val-range-min="1" data-val-range-max="@p.MaxGuests"
+            class="form-control form-control-sm" />
+        <span asp-validation-for="GuestCount" class="text-danger small"></span>
+    </div>
+
+    <div class="mb-2">
+        <label asp-for="PromoCode" for="bkPromo" class="form-label small fw-semibold mb-1"></label>
+        <div class="input-group input-group-sm">
+            <input asp-for="PromoCode" type="text" id="bkPromo" class="form-control text-uppercase" placeholder="Optional voucher code" />
+            <button type="button" id="applyPromoBtn" class="btn sn-btn-ghost">Apply</button>
+        </div>
+        <span asp-validation-for="PromoCode" class="text-danger small"></span>
+        <div id="promoFeedback" class="small mt-1" aria-live="polite"></div>
+    </div>
+
+    <details class="mb-3">
+        <summary class="small fw-semibold text-muted" style="cursor:pointer">Add special request (optional)</summary>
+        <div class="mt-2">
+            <label asp-for="SpecialRequests" for="bkRequests" class="visually-hidden">Special Requests</label>
+            <textarea asp-for="SpecialRequests" id="bkRequests" rows="2" class="form-control form-control-sm" placeholder="Arrival time, extra pillows..."></textarea>
+            <span asp-validation-for="SpecialRequests" class="text-danger small"></span>
+        </div>
+    </details>
+
+    <!-- Live AJAX Price Breakdown (Synced to Active Currency) -->
+    <div id="priceError" class="alert sn-alert sn-alert-danger small py-2 d-none" role="alert" aria-live="assertive"></div>
+    <div id="priceBreakdown" class="sn-soft-box p-3 small mb-3" aria-live="polite">
+        <div class="d-flex justify-content-between mb-1"><span>Stay subtotal (<span id="pbNights">3</span> nights)</span><strong id="pbSub">—</strong></div>
+        <div class="d-flex justify-content-between mb-1"><span>Cleaning fee</span><span id="pbClean">—</span></div>
+        <div class="d-flex justify-content-between mb-1"><span>Service tax (10%)</span><span id="pbTax">—</span></div>
+        <div id="pbDiscRow" class="d-flex justify-content-between mb-1 text-success d-none"><span>Promo discount</span><span id="pbDisc">—</span></div>
+        <hr class="my-2" />
+        <div class="d-flex justify-content-between fs-6 fw-bold"><span>Total (@activeCurrency)</span><span id="pbTotal">—</span></div>
+    </div>
+
+    @if (User.Identity?.IsAuthenticated == true)
+    {
+        <button type="submit" id="reserveBtn" class="btn sn-btn-primary w-100 py-2">Reserve &amp; Continue to Payment</button>
+    }
+    else
+    {
+        <a asp-controller="Account" asp-action="Login" asp-route-returnUrl="@($"/Property/Details/{p.Id}?checkIn={Model.CheckInDate:yyyy-MM-dd}&checkOut={Model.CheckOutDate:yyyy-MM-dd}&guests={Model.GuestCount}")" class="btn sn-btn-primary w-100 py-2">Sign In to Reserve</a>
+    }
+</form>

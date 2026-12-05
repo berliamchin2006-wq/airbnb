@@ -1,15 +1,22 @@
 using System.Collections.Concurrent;
+using System.Net;
 using AirbnbBooking.Models;
 
 namespace AirbnbBooking.Middleware
 {
     public class RateLimitTelemetry
     {
-        public long TotalRequestsChecked { get; set; }
-        public long TotalRequestsBlocked { get; set; }
+        private long _totalRequestsChecked;
+        private long _totalRequestsBlocked;
+
+        public long TotalRequestsChecked => Interlocked.Read(ref _totalRequestsChecked);
+        public long TotalRequestsBlocked => Interlocked.Read(ref _totalRequestsBlocked);
         public DateTime? LastBlockedAt { get; set; }
         public string? LastBlockedIp { get; set; }
         public string? LastBlockedPath { get; set; }
+
+        public long IncrementChecked() => Interlocked.Increment(ref _totalRequestsChecked);
+        public long IncrementBlocked() => Interlocked.Increment(ref _totalRequestsBlocked);
     }
 
     /// <summary>
@@ -22,16 +29,23 @@ namespace AirbnbBooking.Middleware
         private readonly RateLimitTelemetry _telemetry;
 
         private static readonly ConcurrentDictionary<string, Queue<DateTime>> _buckets = new();
+        private static int _pruneCounter;
 
-        private static readonly string[] SensitivePrefixes =
+        private static readonly string[] SensitivePostPrefixes =
         [
             "/Account/Login",
             "/Account/Register",
             "/Account/ForgotPassword",
             "/Account/ResetPassword",
             "/Account/VerifyEmail",
+            "/Account/ResendOtp",
             "/Booking/Create",
             "/Payment/Process"
+        ];
+
+        private static readonly string[] SensitiveAnyMethodPrefixes =
+        [
+            "/Account/VerifyEmailLink"
         ];
 
         public RateLimitMiddleware(RequestDelegate next, IConfiguration config, RateLimitTelemetry telemetry)
@@ -40,6 +54,8 @@ namespace AirbnbBooking.Middleware
             _config = config;
             _telemetry = telemetry;
         }
+
+        public static void ResetBucketsForTesting() => _buckets.Clear();
 
         public async Task InvokeAsync(HttpContext context)
         {
@@ -62,22 +78,23 @@ namespace AirbnbBooking.Middleware
             int generalMax = int.TryParse(_config["Security:RateLimitMaxRequests"], out int g) ? g : 120;
             int sensitiveMax = int.TryParse(_config["Security:SensitiveEndpointMaxRequests"], out int s) ? s : 15;
 
-            bool isSensitivePost = HttpMethods.IsPost(context.Request.Method) &&
-                                   SensitivePrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+            string? matchedSensitivePrefix = MatchSensitivePrefix(path, context.Request.Method);
+            bool isSensitive = matchedSensitivePrefix != null;
 
             string ip = context.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
-            string bucketKey = isSensitivePost ? $"SENSITIVE:{ip}:{path.ToLowerInvariant()}" : $"GEN:{ip}";
-            int limit = isSensitivePost ? sensitiveMax : generalMax;
+            string bucketKey = isSensitive ? $"SENSITIVE:{ip}:{matchedSensitivePrefix!.ToLowerInvariant()}" : $"GEN:{ip}";
+            int limit = isSensitive ? sensitiveMax : generalMax;
 
-            _telemetry.TotalRequestsChecked++;
+            _telemetry.IncrementChecked();
 
+            var now = DateTime.UtcNow;
+            var cutoff = now.AddSeconds(-windowSec);
             var queue = _buckets.GetOrAdd(bucketKey, _ => new Queue<DateTime>());
             bool blocked = false;
             int remaining;
 
             lock (queue)
             {
-                var cutoff = DateTime.UtcNow.AddSeconds(-windowSec);
                 while (queue.Count > 0 && queue.Peek() < cutoff)
                 {
                     queue.Dequeue();
@@ -90,9 +107,15 @@ namespace AirbnbBooking.Middleware
                 }
                 else
                 {
-                    queue.Enqueue(DateTime.UtcNow);
+                    queue.Enqueue(now);
                     remaining = Math.Max(0, limit - queue.Count);
                 }
+            }
+
+            // Periodically prune expired buckets to bound memory usage
+            if (Interlocked.Increment(ref _pruneCounter) % 200 == 0 || _buckets.Count > 1000)
+            {
+                PruneExpiredBuckets(cutoff);
             }
 
             context.Response.Headers["X-RateLimit-Limit"] = limit.ToString();
@@ -101,28 +124,31 @@ namespace AirbnbBooking.Middleware
 
             if (blocked)
             {
-                _telemetry.TotalRequestsBlocked++;
+                _telemetry.IncrementBlocked();
                 _telemetry.LastBlockedAt = DateTime.Now;
                 _telemetry.LastBlockedIp = ip;
                 _telemetry.LastBlockedPath = path;
 
-                // Log rate-limit security event to database audit log
+                // Log rate-limit security event to database audit log (captures authenticated actor)
                 try
                 {
-                    using var scope = context.RequestServices.CreateScope();
-                    var db = scope.ServiceProvider.GetRequiredService<DB>();
-                    var helper = scope.ServiceProvider.GetRequiredService<Helper>();
-                    helper.LogAudit(
-                        db,
-                        helper.GetCurrentUserId(),
-                        helper.GetCurrentUserEmail(),
-                        "Security",
-                        "RateLimitExceeded",
-                        $"Blocked excessive requests ({limit}/{windowSec}s) on {path} from IP {ip}.",
-                        severity: "Critical");
+                    var db = context.RequestServices.GetService<DB>();
+                    var helper = context.RequestServices.GetService<Helper>();
+                    if (db != null && helper != null)
+                    {
+                        helper.LogAudit(
+                            db,
+                            helper.GetCurrentUserId(),
+                            helper.GetCurrentUserEmail(),
+                            "Security",
+                            "RateLimitExceeded",
+                            $"Blocked excessive requests ({limit}/{windowSec}s) on {path} from IP {ip}.",
+                            severity: "Critical");
+                    }
                 }
                 catch { }
 
+                string encodedPath = WebUtility.HtmlEncode(path);
                 context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
                 context.Response.ContentType = "text/html; charset=utf-8";
                 await context.Response.WriteAsync($@"
@@ -131,13 +157,55 @@ namespace AirbnbBooking.Middleware
                     .card{{background:#fff;padding:2.5rem;border-radius:16px;box-shadow:0 12px 32px rgba(0,0,0,.08);max-width:460px;text-align:center;}}
                     h1{{color:#ff385c;margin-top:0;}} a{{display:inline-block;margin-top:1rem;padding:.75rem 1.5rem;background:#0f172a;color:#fff;text-decoration:none;border-radius:10px;}}</style></head>
                     <body><div class='card'><h1>429 — Slow Down</h1>
-                    <p>Our brute-force &amp; rate-limit protection temporarily paused requests from your IP on <code>{path}</code>.</p>
+                    <p>Our brute-force &amp; rate-limit protection temporarily paused requests from your IP on <code>{encodedPath}</code>.</p>
                     <p style='color:#64748b;font-size:.9rem;'>Please wait {windowSec} seconds and try again.</p>
                     <a href='/'>Return Home</a></div></body></html>");
                 return;
             }
 
             await _next(context);
+        }
+
+        private static string? MatchSensitivePrefix(string path, string method)
+        {
+            static bool PathMatches(string requestPath, string prefix) =>
+                requestPath.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+                requestPath.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase);
+
+            foreach (var p in SensitiveAnyMethodPrefixes)
+            {
+                if (PathMatches(path, p)) return p;
+            }
+
+            if (HttpMethods.IsPost(method))
+            {
+                foreach (var p in SensitivePostPrefixes)
+                {
+                    if (PathMatches(path, p)) return p;
+                }
+            }
+
+            return null;
+        }
+
+        private static void PruneExpiredBuckets(DateTime cutoff)
+        {
+            foreach (var kvp in _buckets)
+            {
+                bool isEmpty;
+                lock (kvp.Value)
+                {
+                    while (kvp.Value.Count > 0 && kvp.Value.Peek() < cutoff)
+                    {
+                        kvp.Value.Dequeue();
+                    }
+                    isEmpty = kvp.Value.Count == 0;
+                }
+                if (isEmpty)
+                {
+                    _buckets.TryRemove(kvp.Key, out _);
+                }
+            }
         }
     }
 }

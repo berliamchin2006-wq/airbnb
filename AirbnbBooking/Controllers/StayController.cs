@@ -54,7 +54,8 @@ namespace AirbnbBooking.Controllers
             return View(activeStays);
         }
 
-        // Check-In Transition (Confirmed -> CheckedIn)
+        // Check-In Transition (Confirmed -> CheckedIn) — Host / Admin ONLY + Stay-Date Enforcement
+        [Authorize(Roles = "Host,Admin")]
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> CheckIn(int bookingId)
@@ -66,7 +67,7 @@ namespace AirbnbBooking.Controllers
 
             if (booking == null) return NotFound();
             int uid = _helper.GetCurrentUserId()!.Value;
-            if (booking.GuestId != uid && booking.Property.HostId != uid && _helper.GetCurrentUserRole() != "Admin")
+            if (!_helper.IsOwnerOrAdmin(booking.Property.HostId))
                 return Forbid();
 
             if (booking.Status != "Confirmed")
@@ -75,22 +76,36 @@ namespace AirbnbBooking.Controllers
                 return RedirectToAction(nameof(Index));
             }
 
+            var today = DateTime.Today;
+            if (today < booking.CheckInDate.Date)
+            {
+                TempData["Error"] = $"Early check-in is not allowed before the scheduled arrival date ({booking.CheckInDate:dd MMM yyyy}).";
+                return RedirectToAction("Details", "Booking", new { id = booking.Id });
+            }
+
+            if (today > booking.CheckOutDate.Date)
+            {
+                TempData["Error"] = $"Cannot check in because the scheduled stay window ended on {booking.CheckOutDate:dd MMM yyyy}.";
+                return RedirectToAction("Details", "Booking", new { id = booking.Id });
+            }
+
             booking.Status = "CheckedIn";
             booking.CheckedInAt = DateTime.Now;
             await _db.SaveChangesAsync();
 
-            _helper.CreateNotification(_db, booking.Property.HostId, "Guest Checked In",
-                $"{booking.Guest.FullName} checked in to {booking.Property.Title} ({booking.BookingReference}).",
+            _helper.CreateNotification(_db, booking.GuestId, "Checked In Confirmed",
+                $"You are now checked in to {booking.Property.Title} ({booking.BookingReference}). Enjoy your stay!",
                 "Arrival", $"/Booking/Details/{booking.Id}");
 
             _helper.LogAudit(_db, uid, _helper.GetCurrentUserEmail(), "InStay", "GuestCheckedIn",
-                $"Checked in booking {booking.BookingReference}.", "Info", "Booking", booking.Id);
+                $"Host/Admin checked in booking {booking.BookingReference}.", "Info", "Booking", booking.Id);
 
             TempData["Success"] = $"Check-in recorded for {booking.BookingReference}!";
             return RedirectToAction("Details", "Booking", new { id = booking.Id });
         }
 
-        // Check-Out Transition (CheckedIn -> Completed) — Unlocks Mutual Blind Reviews!
+        // Check-Out Transition (CheckedIn -> Completed) — Host / Admin ONLY + Stay-Date Enforcement
+        [Authorize(Roles = "Host,Admin")]
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> CheckOut(int bookingId)
@@ -102,13 +117,19 @@ namespace AirbnbBooking.Controllers
 
             if (booking == null) return NotFound();
             int uid = _helper.GetCurrentUserId()!.Value;
-            if (booking.GuestId != uid && booking.Property.HostId != uid && _helper.GetCurrentUserRole() != "Admin")
+            if (!_helper.IsOwnerOrAdmin(booking.Property.HostId))
                 return Forbid();
 
             if (booking.Status != "CheckedIn")
             {
                 TempData["Error"] = $"Only Checked-In bookings can be checked out (current: {booking.Status}).";
                 return RedirectToAction(nameof(Index));
+            }
+
+            if (DateTime.Today < booking.CheckInDate.Date)
+            {
+                TempData["Error"] = $"Cannot complete check-out before the stay's scheduled arrival date ({booking.CheckInDate:dd MMM yyyy}).";
+                return RedirectToAction("Details", "Booking", new { id = booking.Id });
             }
 
             booking.Status = "Completed";
@@ -118,22 +139,24 @@ namespace AirbnbBooking.Controllers
             // Notify both Guest & Host that the 14-day double-blind review window is now open
             _helper.CreateNotification(_db, booking.GuestId, "Stay Completed — Leave a Review",
                 $"Thanks for staying at {booking.Property.Title}! Share your 4-category review within 14 days.",
-                "Review", "/Review/Pending");
+                "Review", "/Review/Pending", saveChanges: false);
 
             _helper.CreateNotification(_db, booking.Property.HostId, "Guest Checked Out — Rate Guest",
                 $"{booking.Guest.FullName} checked out of {booking.Property.Title}. Submit your host review!",
-                "Review", "/Review/Pending");
+                "Review", "/Review/Pending", saveChanges: false);
 
             _helper.LogAudit(_db, uid, _helper.GetCurrentUserEmail(), "InStay", "GuestCheckedOut",
                 $"Completed checkout for {booking.BookingReference}. 14-day mutual review window opened.",
-                "Info", "Booking", booking.Id);
+                "Info", "Booking", booking.Id, saveChanges: false);
+
+            await _db.SaveChangesAsync();
 
             TempData["Success"] = $"Check-out completed for {booking.BookingReference}! Post-stay mutual reviews are now unlocked.";
             return RedirectToAction("Pending", "Review");
         }
 
         // =====================================================================
-        // Host Webcam QR Scanner & Manual Check-In Token Verification
+        // Host Webcam QR Scanner & Two-Step Check-In Verification (Lookup -> Confirm)
         // =====================================================================
         [Authorize(Roles = "Host,Admin")]
         [HttpGet]
@@ -142,7 +165,7 @@ namespace AirbnbBooking.Controllers
         [Authorize(Roles = "Host,Admin")]
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> VerifyQr(string qrToken)
+        public async Task<IActionResult> LookupQr(string qrToken)
         {
             if (string.IsNullOrWhiteSpace(qrToken))
             {
@@ -164,45 +187,156 @@ namespace AirbnbBooking.Controllers
             if (!isAdmin && booking.Property.HostId != uid)
                 return Json(new { ok = false, message = "Access denied: this booking belongs to a different host." });
 
+            var today = DateTime.Today;
+            bool canCheckIn = false;
+            string? blockReason = null;
+
             if (booking.Status == "Confirmed")
             {
-                booking.Status = "CheckedIn";
-                booking.CheckedInAt = DateTime.Now;
-                await _db.SaveChangesAsync();
-
-                _helper.LogAudit(_db, uid, _helper.GetCurrentUserEmail(), "InStay", "QrCheckInVerified",
-                    $"Verified QR pass {clean} and checked in {booking.Guest.FullName} ({booking.BookingReference}).",
-                    "Info", "Booking", booking.Id);
-
-                return Json(new
+                if (today < booking.CheckInDate.Date)
                 {
-                    ok = true,
-                    action = "Checked In",
-                    bookingId = booking.Id,
-                    reference = booking.BookingReference,
-                    guest = booking.Guest.FullName,
-                    property = booking.Property.Title,
-                    message = $"Verified! {booking.Guest.FullName} is now Checked In."
-                });
+                    blockReason = $"Early check-in blocked: scheduled arrival is {booking.CheckInDate:dd MMM yyyy}.";
+                }
+                else if (today > booking.CheckOutDate.Date)
+                {
+                    blockReason = $"Expired QR pass: stay window ended on {booking.CheckOutDate:dd MMM yyyy}.";
+                }
+                else
+                {
+                    canCheckIn = true;
+                }
+            }
+            else if (booking.Status == "CheckedIn")
+            {
+                blockReason = booking.CheckedInAt.HasValue
+                    ? $"Guest is already checked in (since {booking.CheckedInAt.Value:dd MMM yyyy, hh:mm tt})."
+                    : "Guest is already checked in.";
+            }
+            else
+            {
+                blockReason = $"Cannot check in while booking status is '{booking.Status}'.";
             }
 
             return Json(new
             {
                 ok = true,
-                action = booking.Status,
+                previewOnly = true,
+                bookingId = booking.Id,
+                reference = booking.BookingReference,
+                qrToken = booking.QrCheckInToken,
+                guestName = booking.Guest.FullName,
+                guestEmail = booking.Guest.Email,
+                guestPhone = booking.Guest.PhoneNumber,
+                identityStatus = booking.Guest.IdentityStatus,
+                propertyTitle = booking.Property.Title,
+                checkInDate = booking.CheckInDate.ToString("dd MMM yyyy"),
+                checkOutDate = booking.CheckOutDate.ToString("dd MMM yyyy"),
+                guestCount = booking.GuestCount,
+                status = booking.Status,
+                canCheckIn,
+                blockReason,
+                message = canCheckIn
+                    ? $"Pass verified for {booking.Guest.FullName}. Review guest details below and click Confirm Check-In."
+                    : (blockReason ?? $"Booking {booking.BookingReference} found ({booking.Status}).")
+            });
+        }
+
+        [Authorize(Roles = "Host,Admin")]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public Task<IActionResult> ConfirmQrCheckIn(string qrToken) => VerifyQr(qrToken, confirm: true);
+
+        [Authorize(Roles = "Host,Admin")]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> VerifyQr(string qrToken, bool confirm = false)
+        {
+            if (!confirm)
+            {
+                return await LookupQr(qrToken);
+            }
+
+            if (string.IsNullOrWhiteSpace(qrToken))
+            {
+                return Json(new { ok = false, message = "QR token is empty." });
+            }
+
+            string clean = qrToken.Trim();
+            int uid = _helper.GetCurrentUserId()!.Value;
+            bool isAdmin = _helper.GetCurrentUserRole() == "Admin";
+
+            var booking = await _db.Bookings
+                .Include(b => b.Property)
+                .Include(b => b.Guest)
+                .FirstOrDefaultAsync(b => b.QrCheckInToken == clean || b.BookingReference == clean);
+
+            if (booking == null)
+                return Json(new { ok = false, message = "No reservation matches that QR pass or booking reference." });
+
+            if (!isAdmin && booking.Property.HostId != uid)
+                return Json(new { ok = false, message = "Access denied: this booking belongs to a different host." });
+
+            if (booking.Status != "Confirmed")
+            {
+                return Json(new
+                {
+                    ok = false,
+                    bookingId = booking.Id,
+                    reference = booking.BookingReference,
+                    status = booking.Status,
+                    message = $"Check-in not applied: booking {booking.BookingReference} is currently '{booking.Status}'."
+                });
+            }
+
+            var today = DateTime.Today;
+            if (today < booking.CheckInDate.Date)
+            {
+                return Json(new
+                {
+                    ok = false,
+                    message = $"Early check-in blocked: scheduled arrival for {booking.BookingReference} is {booking.CheckInDate:dd MMM yyyy}."
+                });
+            }
+
+            if (today > booking.CheckOutDate.Date)
+            {
+                return Json(new
+                {
+                    ok = false,
+                    message = $"Expired QR pass: stay window for {booking.BookingReference} ended on {booking.CheckOutDate:dd MMM yyyy}."
+                });
+            }
+
+            booking.Status = "CheckedIn";
+            booking.CheckedInAt = DateTime.Now;
+            await _db.SaveChangesAsync();
+
+            _helper.CreateNotification(_db, booking.GuestId, "Checked In Confirmed",
+                $"You are now checked in to {booking.Property.Title} ({booking.BookingReference}). Enjoy your stay!",
+                "Arrival", $"/Booking/Details/{booking.Id}");
+
+            _helper.LogAudit(_db, uid, _helper.GetCurrentUserEmail(), "InStay", "QrCheckInVerified",
+                $"Host confirmed QR check-in ({clean}) for {booking.Guest.FullName} ({booking.BookingReference}).",
+                "Info", "Booking", booking.Id);
+
+            return Json(new
+            {
+                ok = true,
+                action = "Checked In",
+                status = booking.Status,
                 bookingId = booking.Id,
                 reference = booking.BookingReference,
                 guest = booking.Guest.FullName,
                 property = booking.Property.Title,
-                message = $"Booking {booking.BookingReference} found — current status is {booking.Status}."
+                checkedInAt = booking.CheckedInAt.Value.ToString("dd MMM yyyy, hh:mm tt"),
+                message = $"Check-in confirmed! {booking.Guest.FullName} is now Checked In and has been notified."
             });
         }
 
         // =====================================================================
         // Guest Service Requests & Issue Tracking
         // =====================================================================
-        [HttpGet]
-        public async Task<IActionResult> ServiceRequests(int? bookingId)
+        private async Task<ServiceRequestsPageViewModel> BuildServiceRequestsPageViewModelAsync(int? bookingId, ServiceRequestCreateViewModel? formVm = null)
         {
             int uid = _helper.GetCurrentUserId()!.Value;
             string role = _helper.GetCurrentUserRole();
@@ -220,14 +354,32 @@ namespace AirbnbBooking.Controllers
             if (bookingId.HasValue)
                 query = query.Where(sr => sr.BookingId == bookingId.Value);
 
-            ViewBag.GuestBookings = await _db.Bookings
+            var guestBookings = await _db.Bookings
                 .Include(b => b.Property)
                 .Where(b => b.GuestId == uid && (b.Status == "Confirmed" || b.Status == "CheckedIn" || b.Status == "Completed"))
                 .OrderByDescending(b => b.CheckInDate)
                 .ToListAsync();
 
             var list = await query.OrderByDescending(sr => sr.CreatedAt).ToListAsync();
-            return View(list);
+
+            var newReq = formVm ?? new ServiceRequestCreateViewModel
+            {
+                BookingId = bookingId ?? guestBookings.FirstOrDefault()?.Id ?? 0
+            };
+
+            return new ServiceRequestsPageViewModel
+            {
+                Requests = list,
+                GuestBookings = guestBookings,
+                NewRequest = newReq
+            };
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> ServiceRequests(int? bookingId)
+        {
+            var pageVm = await BuildServiceRequestsPageViewModelAsync(bookingId);
+            return View(pageVm);
         }
 
         [HttpPost]
@@ -238,29 +390,35 @@ namespace AirbnbBooking.Controllers
                 .Include(b => b.Property)
                 .FirstOrDefaultAsync(b => b.Id == vm.BookingId);
 
-            if (booking == null) return NotFound();
-            int uid = _helper.GetCurrentUserId()!.Value;
-            if (booking.GuestId != uid && _helper.GetCurrentUserRole() != "Admin")
-                return Forbid();
-            if (booking.Status is not ("Confirmed" or "CheckedIn" or "Completed"))
+            if (booking == null)
             {
-                TempData["Error"] = $"Service requests are only allowed for confirmed, checked-in, or completed stays (current: {booking.Status}).";
-                return RedirectToAction(nameof(ServiceRequests));
+                ModelState.AddModelError(nameof(vm.BookingId), "Please select a valid booking.");
+            }
+            else
+            {
+                int currentUid = _helper.GetCurrentUserId()!.Value;
+                if (booking.GuestId != currentUid && _helper.GetCurrentUserRole() != "Admin")
+                    return Forbid();
+                if (booking.Status is not ("Confirmed" or "CheckedIn" or "Completed"))
+                {
+                    ModelState.AddModelError(nameof(vm.BookingId), $"Service requests are only allowed for confirmed, checked-in, or completed stays (current: {booking.Status}).");
+                }
             }
 
-            string? savedPhoto = null;
-            if (vm.PhotoProofFile != null)
+            if (vm.PhotoProofFile != null && (ModelState[nameof(vm.PhotoProofFile)]?.Errors.Count ?? 0) == 0)
             {
                 var err = _helper.ValidatePhoto(vm.PhotoProofFile);
                 if (err != null) ModelState.AddModelError(nameof(vm.PhotoProofFile), err);
-                else savedPhoto = _helper.SavePhoto(vm.PhotoProofFile, "issues");
             }
 
             if (!ModelState.IsValid)
             {
-                TempData["Error"] = string.Join(" ", ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage));
-                return RedirectToAction(nameof(ServiceRequests), new { bookingId = vm.BookingId });
+                var pageVm = await BuildServiceRequestsPageViewModelAsync(null, vm);
+                return View(nameof(ServiceRequests), pageVm);
             }
+
+            int uid = _helper.GetCurrentUserId()!.Value;
+            string? savedPhoto = vm.PhotoProofFile != null ? _helper.SavePhoto(vm.PhotoProofFile, "issues") : null;
 
             var req = new ServiceRequest
             {
@@ -278,7 +436,7 @@ namespace AirbnbBooking.Controllers
             _db.ServiceRequests.Add(req);
             await _db.SaveChangesAsync();
 
-            _helper.CreateNotification(_db, booking.Property.HostId, $"New {req.Priority} Service Request",
+            _helper.CreateNotification(_db, booking!.Property.HostId, $"New {req.Priority} Service Request",
                 $"{booking.Property.Title}: {req.IssueTitle}", "ServiceRequest", "/Stay/ServiceRequests");
 
             _helper.LogAudit(_db, uid, _helper.GetCurrentUserEmail(), "InStay", "ServiceRequestCreated",
@@ -301,9 +459,19 @@ namespace AirbnbBooking.Controllers
             if (req == null) return NotFound();
             if (!_helper.IsOwnerOrAdmin(req.Booking.Property.HostId)) return Forbid();
 
+            if (repairCost < 0m || repairCost > 999999.99m)
+            {
+                TempData["Error"] = "Repair cost must be between RM 0.00 and RM 999,999.99.";
+                return RedirectToAction(nameof(ServiceRequests));
+            }
+
+            string? cleanResponse = hostResponse?.Trim();
+            if (cleanResponse != null && cleanResponse.Length > 1000)
+                cleanResponse = cleanResponse[..1000];
+
             req.Status = status is "Open" or "InProgress" or "Resolved" or "Escalated" ? status : req.Status;
-            req.HostResponse = hostResponse?.Trim();
-            req.RepairCost = Math.Max(0m, repairCost);
+            req.HostResponse = cleanResponse;
+            req.RepairCost = Math.Round(repairCost, 2);
             if (req.Status == "Resolved") req.ResolvedAt = DateTime.Now;
 
             await _db.SaveChangesAsync();
@@ -449,14 +617,19 @@ namespace AirbnbBooking.Controllers
 
                 _helper.CreateNotification(_db, b.GuestId, $"Upcoming {evt}",
                     $"Reminder: {evt} for {b.Property.Title} ({b.BookingReference}) on {dateStr}.",
-                    isArrival ? "Arrival" : "Departure", $"/Booking/Details/{b.Id}");
+                    isArrival ? "Arrival" : "Departure", $"/Booking/Details/{b.Id}", saveChanges: false);
 
                 _helper.CreateNotification(_db, b.Property.HostId, $"Host {evt} Alert",
                     $"{b.Guest.FullName} — {evt} at {b.Property.Title} on {dateStr}.",
-                    isArrival ? "Arrival" : "Departure", "/Stay/Index");
+                    isArrival ? "Arrival" : "Departure", "/Stay/Index", saveChanges: false);
 
                 await _email.SendStayReminderAsync(b.Guest.Email, b.Guest.FullName, evt, b.BookingReference, b.Property.Title, dateStr);
                 sentCount++;
+            }
+
+            if (sentCount > 0)
+            {
+                await _db.SaveChangesAsync();
             }
 
             TempData["Success"] = $"Dispatched arrival/departure reminders for {sentCount} upcoming stay(s).";

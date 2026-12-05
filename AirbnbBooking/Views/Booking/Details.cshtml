@@ -60,6 +60,10 @@
                 </div>
 
                 <!-- Action Controls -->
+                @{
+                    bool canManageStay = Helper.IsOwnerOrAdmin(Model.Property.HostId);
+                    bool isWithinStayWindow = DateTime.Today >= Model.CheckInDate.Date && DateTime.Today <= Model.CheckOutDate.Date;
+                }
                 <div class="d-flex flex-wrap gap-2 mt-4 pt-3 border-top">
                     @if (Model.Status == "Pending" && Helper.IsOwnerOrAdmin(Model.GuestId))
                     {
@@ -68,13 +72,25 @@
                     @if (Model.Status == "Confirmed")
                     {
                         <a asp-action="CheckInPass" asp-route-id="@Model.Id" class="btn sn-btn-dark btn-sm"><i class="bi bi-qr-code me-1"></i>QR Check-In Pass</a>
-                        <form asp-controller="Stay" asp-action="CheckIn" method="post" class="d-inline">
-                            @Html.AntiForgeryToken()
-                            <input type="hidden" name="bookingId" value="@Model.Id" />
-                            <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-door-open me-1"></i>Mark Checked In</button>
-                        </form>
+                        @if (canManageStay)
+                        {
+                            if (isWithinStayWindow)
+                            {
+                                <form asp-controller="Stay" asp-action="CheckIn" method="post" class="d-inline">
+                                    @Html.AntiForgeryToken()
+                                    <input type="hidden" name="bookingId" value="@Model.Id" />
+                                    <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-door-open me-1"></i>Mark Checked In</button>
+                                </form>
+                            }
+                            else
+                            {
+                                <span class="btn btn-outline-secondary btn-sm disabled" title="Check-in is permitted starting on the scheduled arrival date">
+                                    <i class="bi bi-clock me-1"></i>Check-In Opens @Model.CheckInDate.ToString("dd MMM yyyy")
+                                </span>
+                            }
+                        }
                     }
-                    @if (Model.Status == "CheckedIn")
+                    @if (Model.Status == "CheckedIn" && canManageStay)
                     {
                         <form asp-controller="Stay" asp-action="CheckOut" method="post" class="d-inline">
                             @Html.AntiForgeryToken()
@@ -86,6 +102,10 @@
                     <a asp-controller="Stay" asp-action="Chat" asp-route-id="@Model.Id" class="btn sn-btn-ghost btn-sm"><i class="bi bi-chat-dots me-1"></i>Live Chat</a>
                     <a asp-controller="Stay" asp-action="ServiceRequests" asp-route-bookingId="@Model.Id" class="btn sn-btn-ghost btn-sm"><i class="bi bi-tools me-1"></i>Service Requests (@Model.ServiceRequests.Count)</a>
                 </div>
+                @if (Model.Status == "Confirmed" && !canManageStay)
+                {
+                    <div class="small text-muted mt-2"><i class="bi bi-info-circle me-1"></i>Present your QR Check-In Pass to your host upon arrival on <strong>@Model.CheckInDate.ToString("dd MMM yyyy")</strong>.</div>
+                }
             </div>
 
             <!-- Cancellation & Automated Policy Refund Box -->
@@ -104,7 +124,7 @@
                         @Html.AntiForgeryToken()
                         <input type="hidden" name="id" value="@Model.Id" />
                         <div class="input-group input-group-sm">
-                            <input type="text" name="reason" class="form-control" placeholder="Reason for cancellation (optional)" />
+                            <input type="text" name="reason" maxlength="400" class="form-control" placeholder="Reason for cancellation (optional)" />
                             <button type="submit" class="btn btn-outline-danger">Cancel Booking</button>
                         </div>
                     </form>

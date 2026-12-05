@@ -1,6 +1,9 @@
 using System.Security.Cryptography;
 using AirbnbBooking.Models;
 using AirbnbBooking.Services;
+using AirbnbBooking.Validation;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -54,7 +57,10 @@ namespace AirbnbBooking.Controllers
                 return RedirectToAction("Catalog", "Property");
 
             ViewBag.CaptchaQuestion = _helper.GenerateCaptchaChallenge();
-            return View(new RegisterViewModel());
+            return View(new RegisterViewModel
+            {
+                PhoneCountry = CountryPhoneAttribute.CountryFromCurrency(_helper.GetActiveCurrency())
+            });
         }
 
         [HttpPost]
@@ -84,7 +90,7 @@ namespace AirbnbBooking.Controllers
             {
                 FullName = vm.FullName.Trim(),
                 Email = normalizedEmail,
-                PhoneNumber = vm.PhoneNumber.Trim(),
+                PhoneNumber = CountryPhoneAttribute.FormatNormalizedPhone(vm.PhoneNumber, vm.PhoneCountry),
                 Role = vm.Role == "Host" ? "Host" : "Guest",
                 PasswordHash = _helper.HashPassword(vm.Password),
                 ProfilePhoto = "default.svg",
@@ -127,20 +133,23 @@ namespace AirbnbBooking.Controllers
                 TempData["Error"] = "Invalid verification link.";
                 return RedirectToAction(nameof(Login));
             }
-            return await VerifyEmail(new VerifyEmailViewModel { Email = email, Code = code });
+            var vm = new VerifyEmailViewModel { Email = email.Trim(), Code = code.Trim() };
+            ModelState.Clear();
+            TryValidateModel(vm);
+            return await VerifyEmail(vm);
         }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> VerifyEmail(VerifyEmailViewModel vm)
         {
-            if (!ModelState.IsValid) return View(vm);
+            if (!ModelState.IsValid) return View(nameof(VerifyEmail), vm);
 
             var user = await _db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == vm.Email.Trim().ToLower());
             if (user == null)
             {
                 ModelState.AddModelError("", "Account not found.");
-                return View(vm);
+                return View(nameof(VerifyEmail), vm);
             }
 
             if (user.IsEmailVerified)
@@ -153,7 +162,7 @@ namespace AirbnbBooking.Controllers
                 (user.EmailVerificationExpiry.HasValue && user.EmailVerificationExpiry.Value < DateTime.Now))
             {
                 ModelState.AddModelError(nameof(vm.Code), "Invalid or expired verification code.");
-                return View(vm);
+                return View(nameof(VerifyEmail), vm);
             }
 
             user.IsEmailVerified = true;
@@ -290,13 +299,13 @@ namespace AirbnbBooking.Controllers
                 return RedirectToAction(nameof(VerifyEmail), new { email = user.Email });
             }
 
-            // Successful login -> reset lockout counters, sign in manual cookie & issue rotating session token
+            // Successful login -> reset lockout counters, issue rotating session token & sign in manual cookie bound to session
             user.FailedLoginAttempts = 0;
             user.LockoutEnd = null;
             await _db.SaveChangesAsync();
 
-            await _helper.SignInAsync(user.Id, user.Email, user.FullName, user.Role, vm.RememberMe);
-            await _helper.IssueSessionTokenAsync(_db, user.Id, vm.RememberMe);
+            var sessionToken = await _helper.IssueSessionTokenAsync(_db, user.Id, vm.RememberMe);
+            await _helper.SignInAsync(user.Id, user.Email, user.FullName, user.Role, vm.RememberMe, sessionToken?.Id);
 
             // Sync saved theme & currency cookies
             Response.Cookies.Append("StayNest_Theme", user.ThemePreference, new CookieOptions { Expires = DateTimeOffset.UtcNow.AddDays(30) });
@@ -329,16 +338,29 @@ namespace AirbnbBooking.Controllers
         }
 
         // =====================================================================
-        // Forgot & Reset Password (Email Token Link via Gmail SMTP)
+        // Forgot & Reset Password (Email Token Link + Anti-Bot CAPTCHA)
         // =====================================================================
         [HttpGet]
-        public IActionResult ForgotPassword() => View(new ForgotPasswordViewModel());
+        public IActionResult ForgotPassword()
+        {
+            ViewBag.CaptchaQuestion = _helper.GenerateCaptchaChallenge();
+            return View(new ForgotPasswordViewModel());
+        }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> ForgotPassword(ForgotPasswordViewModel vm)
         {
-            if (!ModelState.IsValid) return View(vm);
+            if (!_helper.VerifyCaptcha(vm.CaptchaAnswer))
+            {
+                ModelState.AddModelError(nameof(vm.CaptchaAnswer), "Incorrect CAPTCHA answer. Please solve the new challenge.");
+            }
+
+            if (!ModelState.IsValid)
+            {
+                ViewBag.CaptchaQuestion = _helper.GenerateCaptchaChallenge();
+                return View(vm);
+            }
 
             var user = await _db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == vm.Email.Trim().ToLower());
             if (user != null)
@@ -405,17 +427,10 @@ namespace AirbnbBooking.Controllers
         // =====================================================================
         // Profile, Webcam/Crop Photo, Host Identity Doc & AES-256 Bank Details
         // =====================================================================
-        [Authorize]
-        [HttpGet]
-        public async Task<IActionResult> Profile()
+        private ProfileViewModel BuildProfileViewModel(User user, ChangePasswordViewModel? changePasswordForm = null)
         {
-            int uid = _helper.GetCurrentUserId()!.Value;
-            var user = await _db.Users.FindAsync(uid);
-            if (user == null) return RedirectToAction(nameof(Login));
-
             string decryptedAcct = _helper.Decrypt(user.BankAccountNumberEncrypted ?? "");
-
-            var vm = new ProfileViewModel
+            return new ProfileViewModel
             {
                 UserId = user.Id,
                 Email = user.Email,
@@ -427,15 +442,40 @@ namespace AirbnbBooking.Controllers
                 CurrentIdDocumentPhoto = user.IdDocumentPhoto,
                 MaskedBankAccount = _helper.MaskBankAccount(decryptedAcct),
                 FullName = user.FullName,
+                PhoneCountry = CountryPhoneAttribute.DetectCountryCode(user.PhoneNumber, user.PreferredCurrency),
                 PhoneNumber = user.PhoneNumber,
                 Bio = user.Bio,
                 BankName = user.BankName,
                 BankHolderName = user.BankHolderName,
                 ThemePreference = user.ThemePreference,
-                PreferredCurrency = user.PreferredCurrency
+                PreferredCurrency = user.PreferredCurrency,
+                ChangePasswordForm = changePasswordForm ?? new ChangePasswordViewModel()
             };
+        }
 
-            return View(vm);
+        private void PopulateProfileDisplayState(ProfileViewModel vm, User user)
+        {
+            vm.UserId = user.Id;
+            vm.Email = user.Email;
+            vm.Role = user.Role;
+            vm.CurrentProfilePhoto = user.ProfilePhoto;
+            vm.IsEmailVerified = user.IsEmailVerified;
+            vm.IdentityStatus = user.IdentityStatus;
+            vm.IdentityNotes = user.IdentityNotes;
+            vm.CurrentIdDocumentPhoto = user.IdDocumentPhoto;
+            vm.MaskedBankAccount = _helper.MaskBankAccount(_helper.Decrypt(user.BankAccountNumberEncrypted ?? ""));
+            vm.ChangePasswordForm ??= new ChangePasswordViewModel();
+        }
+
+        [Authorize]
+        [HttpGet]
+        public async Task<IActionResult> Profile()
+        {
+            int uid = _helper.GetCurrentUserId()!.Value;
+            var user = await _db.Users.FindAsync(uid);
+            if (user == null) return RedirectToAction(nameof(Login));
+
+            return View(BuildProfileViewModel(user));
         }
 
         [Authorize]
@@ -447,80 +487,116 @@ namespace AirbnbBooking.Controllers
             var user = await _db.Users.FindAsync(uid);
             if (user == null) return RedirectToAction(nameof(Login));
 
-            if (vm.ProfilePhotoFile != null)
+            if (vm.ProfilePhotoFile != null && (ModelState[nameof(vm.ProfilePhotoFile)]?.Errors.Count ?? 0) == 0)
             {
                 var photoErr = _helper.ValidatePhoto(vm.ProfilePhotoFile);
                 if (photoErr != null) ModelState.AddModelError(nameof(vm.ProfilePhotoFile), photoErr);
             }
 
-            if (vm.IdDocumentFile != null)
+            if (vm.IdDocumentFile != null && (ModelState[nameof(vm.IdDocumentFile)]?.Errors.Count ?? 0) == 0)
             {
                 var docErr = _helper.ValidatePhoto(vm.IdDocumentFile);
                 if (docErr != null) ModelState.AddModelError(nameof(vm.IdDocumentFile), docErr);
             }
 
+            string? savedWebcamPhoto = null;
+            if (!string.IsNullOrWhiteSpace(vm.WebcamPhotoBase64))
+            {
+                var (webcamFile, webcamErr) = _helper.ValidateAndSaveBase64Photo(vm.WebcamPhotoBase64, "profiles");
+                if (webcamErr != null)
+                    ModelState.AddModelError(nameof(vm.WebcamPhotoBase64), webcamErr);
+                else
+                    savedWebcamPhoto = webcamFile;
+            }
+
             if (!ModelState.IsValid)
             {
-                vm.Email = user.Email;
-                vm.Role = user.Role;
-                vm.CurrentProfilePhoto = user.ProfilePhoto;
-                vm.IdentityStatus = user.IdentityStatus;
-                vm.MaskedBankAccount = _helper.MaskBankAccount(_helper.Decrypt(user.BankAccountNumberEncrypted ?? ""));
+                if (savedWebcamPhoto != null)
+                    _helper.DeleteUploadedFile(savedWebcamPhoto, "profiles");
+
+                PopulateProfileDisplayState(vm, user);
                 return View(vm);
             }
 
             user.FullName = vm.FullName.Trim();
-            user.PhoneNumber = vm.PhoneNumber.Trim();
+            user.PhoneNumber = CountryPhoneAttribute.FormatNormalizedPhone(vm.PhoneNumber, vm.PhoneCountry);
             user.Bio = vm.Bio?.Trim();
             user.ThemePreference = vm.ThemePreference == "dark" ? "dark" : "light";
             user.PreferredCurrency = vm.PreferredCurrency is "USD" or "SGD" ? vm.PreferredCurrency : "MYR";
 
-            // Profile photo: prefer cropped webcam/canvas base64 if supplied, otherwise uploaded file
-            if (!string.IsNullOrWhiteSpace(vm.WebcamPhotoBase64))
+            // Profile photo: prefer validated cropped webcam/canvas base64 if supplied, otherwise uploaded file
+            string? oldProfilePhoto = user.ProfilePhoto;
+            if (savedWebcamPhoto != null)
             {
-                user.ProfilePhoto = _helper.SaveBase64Photo(vm.WebcamPhotoBase64, "profiles");
+                user.ProfilePhoto = savedWebcamPhoto;
+                _helper.DeleteUploadedFile(oldProfilePhoto, "profiles");
             }
             else if (vm.ProfilePhotoFile != null)
             {
                 user.ProfilePhoto = _helper.SavePhoto(vm.ProfilePhotoFile, "profiles");
+                _helper.DeleteUploadedFile(oldProfilePhoto, "profiles");
             }
 
-            // Profile / Host Identity Verification Document Upload
+            // Profile / Host Identity Verification Document Upload (stored outside wwwroot in App_Data/ProtectedDocuments)
             if (vm.IdDocumentFile != null)
             {
-                user.IdDocumentPhoto = _helper.SavePhoto(vm.IdDocumentFile, "documents");
+                string? oldDoc = user.IdDocumentPhoto;
+                user.IdDocumentPhoto = _helper.SaveProtectedDocument(vm.IdDocumentFile);
+                _helper.DeleteProtectedDocument(oldDoc);
+
                 user.IdentityStatus = "PendingApproval";
                 user.IdentityNotes = $"Submitted on {DateTime.Now:dd MMM yyyy HH:mm} for admin verification.";
 
-                // Notify admins
+                // Notify admins atomically with the profile save
                 var admins = await _db.Users.Where(u => u.Role == "Admin").Select(u => u.Id).ToListAsync();
                 foreach (var aid in admins)
                 {
                     _helper.CreateNotification(_db, aid, "Identity Document Uploaded",
-                        $"{user.FullName} ({user.Role}) submitted ID verification.", "Security", "/Security/Users");
+                        $"{user.FullName} ({user.Role}) submitted ID verification.", "Security", "/Security/Users", saveChanges: false);
                 }
             }
 
-            // Host Banking Details (AES-256 Encrypted at Rest)
+            // Host Banking Details (AES-256 Encrypted at Rest with random IV)
             if (!string.IsNullOrWhiteSpace(vm.BankName)) user.BankName = vm.BankName.Trim();
             if (!string.IsNullOrWhiteSpace(vm.BankHolderName)) user.BankHolderName = vm.BankHolderName.Trim();
             if (!string.IsNullOrWhiteSpace(vm.BankAccountNumber))
             {
                 user.BankAccountNumberEncrypted = _helper.Encrypt(vm.BankAccountNumber.Trim());
                 _helper.LogAudit(_db, user.Id, user.Email, "Security", "BankAccountEncryptedUpdated",
-                    "Host updated payout bank account (stored encrypted with AES-256).", "Warning", "User", user.Id);
+                    "Host updated payout bank account (stored encrypted with AES-256).", "Warning", "User", user.Id, saveChanges: false);
             }
 
+            _helper.LogAudit(_db, user.Id, user.Email, "UserIdentity", "ProfileUpdated", "Profile details updated.", "Info", "User", user.Id, saveChanges: false);
             await _db.SaveChangesAsync();
 
-            // Refresh auth cookie full name & preference cookies
-            await _helper.SignInAsync(user.Id, user.Email, user.FullName, user.Role, true);
+            // Refresh auth cookie full name (preserving SessionId claim & RememberMe persistence) & preference cookies
+            var currentAuth = await HttpContext.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            bool preservePersistent = currentAuth.Properties?.IsPersistent ?? false;
+            await _helper.SignInAsync(user.Id, user.Email, user.FullName, user.Role, preservePersistent);
             Response.Cookies.Append("StayNest_Theme", user.ThemePreference, new CookieOptions { Expires = DateTimeOffset.UtcNow.AddDays(30) });
             Response.Cookies.Append("StayNest_Currency", user.PreferredCurrency, new CookieOptions { Expires = DateTimeOffset.UtcNow.AddDays(30) });
 
-            _helper.LogAudit(_db, user.Id, user.Email, "UserIdentity", "ProfileUpdated", "Profile details updated.", "Info", "User", user.Id);
             TempData["Success"] = "Profile updated successfully!";
             return RedirectToAction(nameof(Profile));
+        }
+
+        // Protected Identity Document Endpoint (Owner or Admin ONLY — never publicly accessible under wwwroot)
+        [Authorize]
+        [HttpGet]
+        public async Task<IActionResult> ViewIdentityDocument(int userId)
+        {
+            if (!_helper.IsOwnerOrAdmin(userId)) return Forbid();
+
+            var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
+            if (user == null || string.IsNullOrWhiteSpace(user.IdDocumentPhoto))
+                return NotFound();
+
+            string? fullPath = _helper.GetProtectedDocumentPath(user.IdDocumentPhoto);
+            if (fullPath == null) return NotFound();
+
+            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+            return PhysicalFile(fullPath, Helper.GetImageContentType(fullPath));
         }
 
         [Authorize]
@@ -528,44 +604,104 @@ namespace AirbnbBooking.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> ChangePassword(ChangePasswordViewModel vm)
         {
-            if (!ModelState.IsValid)
-            {
-                TempData["Error"] = string.Join(" ", ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage));
-                return RedirectToAction(nameof(Profile));
-            }
-
             int uid = _helper.GetCurrentUserId()!.Value;
             var user = await _db.Users.FindAsync(uid);
             if (user == null) return RedirectToAction(nameof(Login));
 
-            if (!_helper.VerifyPassword(user.PasswordHash, vm.CurrentPassword))
+            if (!ModelState.IsValid)
             {
-                TempData["Error"] = "Current password is incorrect.";
-                return RedirectToAction(nameof(Profile));
+                ViewData["ActiveForm"] = "ChangePassword";
+                return View("Profile", BuildProfileViewModel(user, vm));
             }
 
+            if (!_helper.VerifyPassword(user.PasswordHash, vm.CurrentPassword))
+            {
+                ModelState.AddModelError(nameof(vm.CurrentPassword), "Current password is incorrect.");
+                ViewData["ActiveForm"] = "ChangePassword";
+                return View("Profile", BuildProfileViewModel(user, vm));
+            }
+
+            var currentAuth = await HttpContext.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            bool preservePersistent = currentAuth.Properties?.IsPersistent ?? false;
+
             user.PasswordHash = _helper.HashPassword(vm.NewPassword);
+
+            // Revoke ALL existing sessions for this user on password change (SEC-03)
+            var activeTokens = await _db.UserSessionTokens
+                .Where(t => t.UserId == user.Id && !t.IsRevoked)
+                .ToListAsync();
+            foreach (var t in activeTokens) t.IsRevoked = true;
+
+            _helper.LogAudit(_db, user.Id, user.Email, "Security", "PasswordChanged",
+                "User changed password from profile; all previous sessions revoked.", "Warning", "User", user.Id, saveChanges: false);
             await _db.SaveChangesAsync();
 
-            _helper.LogAudit(_db, user.Id, user.Email, "Security", "PasswordChanged", "User changed password from profile.", "Warning", "User", user.Id);
-            TempData["Success"] = "Your password has been updated securely.";
+            // Issue a fresh session token and auth cookie for the current device only (preserving RememberMe persistence)
+            var newSession = await _helper.IssueSessionTokenAsync(_db, user.Id, preservePersistent);
+            await _helper.SignInAsync(user.Id, user.Email, user.FullName, user.Role, preservePersistent, newSession?.Id);
+
+            TempData["Success"] = "Your password has been updated securely and all other sessions have been signed out.";
             return RedirectToAction(nameof(Profile));
         }
 
         // =====================================================================
-        // Active Rotating Sessions Viewer & Revocation
+        // Signed-In Devices Viewer & Revocation (Consumer-Friendly Rotating Sessions)
         // =====================================================================
         [Authorize]
         [HttpGet]
         public async Task<IActionResult> Sessions()
         {
             int uid = _helper.GetCurrentUserId()!.Value;
+            int? currentSessionId = _helper.GetCurrentSessionTokenId();
+            var now = DateTime.Now;
+
             var sessions = await _db.UserSessionTokens
                 .Where(t => t.UserId == uid)
                 .OrderByDescending(t => t.CreatedAt)
-                .Take(20)
+                .Take(25)
                 .ToListAsync();
-            return View(sessions);
+
+            var items = sessions.Select(s =>
+            {
+                var (friendly, browser, os, icon) = Helper.ParseFriendlyDevice(s.DeviceInfo);
+                bool active = !s.IsRevoked && s.ExpiresAt > now;
+                return new SessionDeviceItem
+                {
+                    Id = s.Id,
+                    FriendlyName = friendly,
+                    Browser = browser,
+                    Os = os,
+                    IconClass = icon,
+                    FriendlyLocation = Helper.FormatFriendlyIp(s.IpAddress),
+                    RawIp = s.IpAddress ?? "",
+                    RawDeviceInfo = s.DeviceInfo ?? "",
+                    TokenHashPrefix = s.TokenHash.Length >= 14 ? s.TokenHash[..14] : s.TokenHash,
+                    CreatedAt = s.CreatedAt,
+                    ExpiresAt = s.ExpiresAt,
+                    IsActive = active,
+                    IsRotated = !active && !string.IsNullOrEmpty(s.ReplacedByTokenHash),
+                    IsCurrentDevice = active && currentSessionId.HasValue && s.Id == currentSessionId.Value
+                };
+            }).ToList();
+
+            var activeDevices = items
+                .Where(x => x.IsActive)
+                .OrderByDescending(x => x.IsCurrentDevice)
+                .ThenByDescending(x => x.CreatedAt)
+                .ToList();
+
+            var pastActivity = items
+                .Where(x => !x.IsActive)
+                .ToList();
+
+            var vm = new SessionsPageViewModel
+            {
+                ActiveDevices = activeDevices,
+                PastActivity = pastActivity,
+                OtherActiveCount = activeDevices.Count(d => !d.IsCurrentDevice)
+            };
+
+            return View(vm);
         }
 
         [Authorize]
@@ -574,6 +710,7 @@ namespace AirbnbBooking.Controllers
         public async Task<IActionResult> RevokeSession(int id)
         {
             int uid = _helper.GetCurrentUserId()!.Value;
+            int? currentSessionId = _helper.GetCurrentSessionTokenId();
             var token = await _db.UserSessionTokens.FindAsync(id);
             if (token == null || !_helper.IsOwnerOrAdmin(token.UserId))
                 return Forbid();
@@ -582,13 +719,54 @@ namespace AirbnbBooking.Controllers
             await _db.SaveChangesAsync();
 
             _helper.LogAudit(_db, uid, _helper.GetCurrentUserEmail(), "Security", "SessionRevoked",
-                $"Revoked rotating session token #{id}.", "Info", "UserSessionToken", id);
-            TempData["Success"] = "Session revoked.";
+                $"Signed out device session #{id}.", "Info", "UserSessionToken", id);
+
+            if (currentSessionId.HasValue && currentSessionId.Value == id)
+            {
+                await _helper.SignOutAsync(_db);
+                TempData["Success"] = "You have signed out of this device.";
+                return RedirectToAction(nameof(Login));
+            }
+
+            TempData["Success"] = "That device has been signed out.";
+            return RedirectToAction(nameof(Sessions));
+        }
+
+        [Authorize]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> RevokeOtherSessions()
+        {
+            int uid = _helper.GetCurrentUserId()!.Value;
+            int? currentSessionId = _helper.GetCurrentSessionTokenId();
+
+            var others = await _db.UserSessionTokens
+                .Where(t => t.UserId == uid && !t.IsRevoked && t.ExpiresAt > DateTime.Now &&
+                            (!currentSessionId.HasValue || t.Id != currentSessionId.Value))
+                .ToListAsync();
+
+            if (others.Count == 0)
+            {
+                TempData["Info"] = "No other signed-in devices were found.";
+                return RedirectToAction(nameof(Sessions));
+            }
+
+            foreach (var t in others)
+            {
+                t.IsRevoked = true;
+            }
+            await _db.SaveChangesAsync();
+
+            _helper.LogAudit(_db, uid, _helper.GetCurrentUserEmail(), "Security", "OtherSessionsRevoked",
+                $"Signed out {others.Count} other active device session(s).", "Warning", "User", uid);
+
+            TempData["Success"] = $"Signed out {others.Count} other {(others.Count == 1 ? "device" : "devices")}. This device remains signed in.";
             return RedirectToAction(nameof(Sessions));
         }
 
         // AJAX Preference Switcher (Theme / Currency)
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> SetPreferences(string? theme, string? currency)
         {
             if (theme is "light" or "dark")

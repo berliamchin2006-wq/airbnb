@@ -58,7 +58,7 @@
                                 <span class="sn-status sn-status-@u.IdentityStatus">@u.IdentityStatus</span>
                                 @if (!string.IsNullOrEmpty(u.IdDocumentPhoto))
                                 {
-                                    <a href="@Helper.ResolvePhotoUrl(u.IdDocumentPhoto, "documents")" target="_blank" class="small ms-1">View Doc</a>
+                                    <a asp-controller="Account" asp-action="ViewIdentityDocument" asp-route-userId="@u.Id" target="_blank" class="small ms-1">View Doc</a>
                                 }
                             </td>
                             <td class="small">@(!string.IsNullOrEmpty(u.BankAccountNumberEncrypted) ? "AES-256 ✓" : "-")</td>

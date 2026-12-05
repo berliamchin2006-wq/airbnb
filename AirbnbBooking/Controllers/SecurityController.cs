@@ -108,8 +108,12 @@ namespace AirbnbBooking.Controllers
             var user = await _db.Users.FindAsync(id);
             if (user == null) return NotFound();
 
+            string? cleanNotes = notes?.Trim();
+            if (cleanNotes != null && cleanNotes.Length > 500)
+                cleanNotes = cleanNotes[..500];
+
             user.IdentityStatus = decision == "Verified" ? "Verified" : "Rejected";
-            user.IdentityNotes = notes?.Trim();
+            user.IdentityNotes = cleanNotes;
             if (user.IdentityStatus == "Verified") user.IdentityApprovedAt = DateTime.Now;
             await _db.SaveChangesAsync();
 
@@ -175,6 +179,15 @@ namespace AirbnbBooking.Controllers
                         u.IsActive = false;
                         break;
                 }
+            }
+
+            if (actionType == "suspend" && users.Count > 0)
+            {
+                var suspendedIds = users.Select(u => u.Id).ToList();
+                var activeTokens = await _db.UserSessionTokens
+                    .Where(t => suspendedIds.Contains(t.UserId) && !t.IsRevoked)
+                    .ToListAsync();
+                foreach (var t in activeTokens) t.IsRevoked = true;
             }
 
             await _db.SaveChangesAsync();
@@ -243,7 +256,11 @@ namespace AirbnbBooking.Controllers
         public async Task<IActionResult> PromoCodes()
         {
             var codes = await _db.PromoCodes.OrderByDescending(c => c.IsActive).ThenByDescending(c => c.Id).ToListAsync();
-            return View(codes);
+            return View(new PromoCodesPageViewModel
+            {
+                PromoCodes = codes,
+                NewPromo = new PromoCodeFormViewModel()
+            });
         }
 
         [HttpPost]
@@ -251,20 +268,18 @@ namespace AirbnbBooking.Controllers
         public async Task<IActionResult> SavePromoCode(PromoCodeFormViewModel vm)
         {
             vm.Code = (vm.Code ?? "").Trim().ToUpperInvariant();
-            if (vm.DiscountType == "Percent" && vm.DiscountValue > 100m)
+            if (ModelState.IsValid && await _db.PromoCodes.AnyAsync(c => c.Code == vm.Code && c.Id != vm.Id))
             {
-                ModelState.AddModelError(nameof(vm.DiscountValue), "Percentage discount cannot exceed 100%.");
+                ModelState.AddModelError(nameof(vm.Code), $"Promo code '{vm.Code}' already exists.");
             }
             if (!ModelState.IsValid)
             {
-                TempData["Error"] = string.Join(" ", ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage));
-                return RedirectToAction(nameof(PromoCodes));
-            }
-
-            if (await _db.PromoCodes.AnyAsync(c => c.Code == vm.Code && c.Id != vm.Id))
-            {
-                TempData["Error"] = $"Promo code '{vm.Code}' already exists.";
-                return RedirectToAction(nameof(PromoCodes));
+                var codes = await _db.PromoCodes.OrderByDescending(c => c.IsActive).ThenByDescending(c => c.Id).ToListAsync();
+                return View(nameof(PromoCodes), new PromoCodesPageViewModel
+                {
+                    PromoCodes = codes,
+                    NewPromo = vm
+                });
             }
 
             var entity = new PromoCode

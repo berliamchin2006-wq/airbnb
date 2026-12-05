@@ -24,7 +24,7 @@
                 bool mine = m.SenderId == myId;
                 <div class="sn-bubble @(mine ? "sn-bubble-me" : "sn-bubble-them")">
                     <div class="small fw-semibold mb-1" style="opacity:.85">@m.Sender.FullName · @m.SentAt.ToString("dd MMM, hh:mm tt")</div>
-                    <div>@m.MessageText</div>
+                    <div class="sn-bubble-body">@m.MessageText</div>
                 </div>
             }
         </div>
@@ -32,54 +32,76 @@
         <form id="chatForm" asp-action="SendMessage" method="post" class="d-flex gap-2">
             @Html.AntiForgeryToken()
             <input type="hidden" name="bookingId" value="@Model.Id" />
-            <input type="text" id="chatInput" name="messageText" class="form-control" placeholder="Type a live message to your @(myId == Model.GuestId ? "host" : "guest")..." autocomplete="off" required />
+            <input type="text" id="chatInput" name="messageText" maxlength="1500" class="form-control" placeholder="Type a live message to your @(myId == Model.GuestId ? "host" : "guest")..." autocomplete="off" required />
             <button type="submit" class="btn sn-btn-primary px-4" aria-label="Send message"><i class="bi bi-send-fill" aria-hidden="true"></i></button>
         </form>
     </div>
 </div>
 
 @section Scripts {
-    <script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+    <script src="~/lib/signalr/signalr.min.js"></script>
     <script>
         const bookingId = @Model.Id;
         const myId = @myId;
         const chatBox = document.getElementById('chatBox');
         chatBox.scrollTop = chatBox.scrollHeight;
 
-        const conn = new signalR.HubConnectionBuilder()
-            .withUrl('/hubs/stay')
-            .withAutomaticReconnect()
-            .build();
-
-        conn.on('ReceiveBookingMessage', msg => {
-            const mine = msg.senderId === myId;
-            const div = document.createElement('div');
-            div.className = `sn-bubble ${mine ? 'sn-bubble-me' : 'sn-bubble-them'}`;
-            div.innerHTML = `<div class="small fw-semibold mb-1" style="opacity:.85">${msg.senderName} · ${msg.sentAt}</div><div></div>`;
-            div.lastElementChild.textContent = msg.messageText;
-            chatBox.appendChild(div);
-            chatBox.scrollTop = chatBox.scrollHeight;
-        });
-
         let hubReady = false;
-        conn.start().then(() => {
-            hubReady = true;
-            const badge = document.getElementById('connStatus');
-            badge.className = 'badge bg-success';
-            badge.textContent = 'Live Connected';
-            conn.invoke('JoinBookingRoom', bookingId);
-        }).catch(() => {
-            document.getElementById('connStatus').textContent = 'Standard Mode';
-        });
+        const connStatusEl = document.getElementById('connStatus');
 
-        document.getElementById('chatForm')?.addEventListener('submit', async e => {
-            if (!hubReady) return; // fallback to regular MVC POST
-            e.preventDefault();
-            const inp = document.getElementById('chatInput');
-            const text = inp.value.trim();
-            if (!text) return;
-            await conn.invoke('SendBookingMessage', bookingId, text);
-            inp.value = '';
-        });
+        if (typeof signalR === 'undefined') {
+            if (connStatusEl) {
+                connStatusEl.className = 'badge bg-secondary';
+                connStatusEl.textContent = 'Standard Mode';
+            }
+        } else {
+            const conn = new signalR.HubConnectionBuilder()
+                .withUrl('/hubs/stay')
+                .withAutomaticReconnect()
+                .build();
+
+            conn.on('ReceiveBookingMessage', msg => {
+                const mine = msg.senderId === myId;
+                const div = document.createElement('div');
+                div.className = `sn-bubble ${mine ? 'sn-bubble-me' : 'sn-bubble-them'}`;
+
+                const header = document.createElement('div');
+                header.className = 'small fw-semibold mb-1';
+                header.style.opacity = '.85';
+                header.textContent = `${String(msg.senderName ?? '')} · ${String(msg.sentAt ?? '')}`;
+
+                const body = document.createElement('div');
+                body.className = 'sn-bubble-body';
+                body.textContent = String(msg.messageText ?? '');
+
+                div.append(header, body);
+                chatBox.appendChild(div);
+                chatBox.scrollTop = chatBox.scrollHeight;
+            });
+
+            conn.start().then(() => {
+                hubReady = true;
+                if (connStatusEl) {
+                    connStatusEl.className = 'badge bg-success';
+                    connStatusEl.textContent = 'Live Connected';
+                }
+                conn.invoke('JoinBookingRoom', bookingId);
+            }).catch(() => {
+                if (connStatusEl) {
+                    connStatusEl.className = 'badge bg-secondary';
+                    connStatusEl.textContent = 'Standard Mode';
+                }
+            });
+
+            document.getElementById('chatForm')?.addEventListener('submit', async e => {
+                if (!hubReady) return; // fallback to regular MVC POST
+                e.preventDefault();
+                const inp = document.getElementById('chatInput');
+                const text = inp.value.trim();
+                if (!text) return;
+                await conn.invoke('SendBookingMessage', bookingId, text);
+                inp.value = '';
+            });
+        }
     </script>
 }

@@ -1,4 +1,5 @@
 @model Booking
+@using System.Text.Json
 @{
     ViewData["Title"] = $"QR Check-In Pass — {Model.BookingReference}";
 }
@@ -30,10 +31,10 @@
 </div>
 
 @section Scripts {
-    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <script src="~/lib/qrcodejs/qrcode.min.js"></script>
     <script>
         new QRCode(document.getElementById('qrCanvas'), {
-            text: '@Model.QrCheckInToken',
+            text: @Html.Raw(JsonSerializer.Serialize(Model.QrCheckInToken)),
             width: 210,
             height: 210,
             colorDark: '#111827',

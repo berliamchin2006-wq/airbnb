@@ -1,0 +1,115 @@
+@model ServiceRequestCreateViewModel
+@{
+    var guestBookings = ViewData["GuestBookings"] as List<Booking> ?? [];
+}
+<form asp-controller="Stay" asp-action="CreateRequest" method="post" enctype="multipart/form-data" id="serviceRequestForm">
+    @Html.AntiForgeryToken()
+    <div asp-validation-summary="ModelOnly" class="text-danger small mb-2"></div>
+
+    <div class="mb-3">
+        <label asp-for="BookingId" class="form-label small fw-semibold">Stay / Booking</label>
+        <select asp-for="BookingId" class="form-select form-select-sm">
+            @foreach (var b in guestBookings)
+            {
+                <option value="@b.Id">@b.BookingReference — @b.Property.Title</option>
+            }
+        </select>
+        <span asp-validation-for="BookingId" class="text-danger small"></span>
+    </div>
+
+    <!-- Quick-Select Common Request Presets (Auto-picks Category + Urgency) -->
+    <div class="mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+            <span class="form-label small fw-semibold mb-0">What do you need help with?</span>
+            <span class="small text-muted">Auto-picks category &amp; urgency</span>
+        </div>
+        <div class="row g-2" id="srPresetGrid">
+            <div class="col-6">
+                <button type="button" class="sn-sr-preset" data-preset="extra-bed" data-category="Extra Amenities" data-priority="Low" data-title="Request extra bed / pillows">
+                    <span class="sn-sr-preset-icon" aria-hidden="true"><i class="bi bi-moon-stars"></i></span>
+                    <span><strong class="d-block">Extra Bed / Pillows</strong><span class="text-muted" style="font-size:.74rem">Low · Today</span></span>
+                </button>
+            </div>
+            <div class="col-6">
+                <button type="button" class="sn-sr-preset" data-preset="towels" data-category="Housekeeping" data-priority="Low" data-title="Request fresh towels or cleaning">
+                    <span class="sn-sr-preset-icon" aria-hidden="true"><i class="bi bi-stars"></i></span>
+                    <span><strong class="d-block">Towels / Cleaning</strong><span class="text-muted" style="font-size:.74rem">Low · Today</span></span>
+                </button>
+            </div>
+            <div class="col-6">
+                <button type="button" class="sn-sr-preset" data-preset="wifi" data-category="Wi-Fi & Tech" data-priority="Medium" data-title="Wi-Fi or Smart TV connection issue">
+                    <span class="sn-sr-preset-icon" aria-hidden="true"><i class="bi bi-wifi"></i></span>
+                    <span><strong class="d-block">Wi-Fi / TV Issue</strong><span class="text-muted" style="font-size:.74rem">Medium · Few hrs</span></span>
+                </button>
+            </div>
+            <div class="col-6">
+                <button type="button" class="sn-sr-preset" data-preset="ac" data-category="Air-Conditioning" data-priority="High" data-title="Air-conditioning not cooling properly">
+                    <span class="sn-sr-preset-icon" aria-hidden="true"><i class="bi bi-wind"></i></span>
+                    <span><strong class="d-block">AC Not Cooling</strong><span class="text-muted" style="font-size:.74rem">High · Comfort</span></span>
+                </button>
+            </div>
+            <div class="col-6">
+                <button type="button" class="sn-sr-preset" data-preset="plumbing" data-category="Plumbing" data-priority="Urgent" data-title="Water leak or plumbing issue">
+                    <span class="sn-sr-preset-icon" aria-hidden="true"><i class="bi bi-droplet-half"></i></span>
+                    <span><strong class="d-block">Water / Pipe Leak</strong><span class="text-muted" style="font-size:.74rem">Urgent · ASAP</span></span>
+                </button>
+            </div>
+            <div class="col-6">
+                <button type="button" class="sn-sr-preset" data-preset="safety" data-category="Safety / Dispute" data-priority="Urgent" data-title="Door lock or safety concern">
+                    <span class="sn-sr-preset-icon" aria-hidden="true"><i class="bi bi-shield-exclamation"></i></span>
+                    <span><strong class="d-block">Lock / Safety</strong><span class="text-muted" style="font-size:.74rem">Urgent · Immediate</span></span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="mb-2">
+        <label asp-for="Category" class="form-label small fw-semibold">Category</label>
+        <select asp-for="Category" id="srCategorySelect" class="form-select form-select-sm">
+            <option value="Housekeeping">Housekeeping — Towels, linens, or cleaning</option>
+            <option value="Extra Amenities">Extra Amenities — Extra bed, pillows, or kitchen items</option>
+            <option value="Air-Conditioning">Air-Conditioning — Not cooling, remote, or airflow</option>
+            <option value="Wi-Fi & Tech">Wi-Fi &amp; Tech — Internet, TV, or smart lock</option>
+            <option value="Plumbing">Plumbing — Water heater, tap, drain, or leak</option>
+            <option value="Safety / Dispute">Safety / Emergency — Door lock, security, or hazard</option>
+        </select>
+        <span asp-validation-for="Category" class="text-danger small"></span>
+    </div>
+
+    <div class="mb-2">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+            <label asp-for="Priority" class="form-label small fw-semibold mb-0">How urgent is this?</label>
+            <span id="srSuggestedBadge" class="badge bg-success-subtle text-success d-none" style="font-size:.72rem">Recommended</span>
+        </div>
+        <select asp-for="Priority" id="srPrioritySelect" class="form-select form-select-sm">
+            <option value="Low">Low — Whenever convenient today</option>
+            <option value="Medium">Medium — Within a few hours</option>
+            <option value="High">High — Affects comfort during stay</option>
+            <option value="Urgent">Urgent — Safety, lock, or active leak</option>
+        </select>
+        <div id="srGuideText" class="form-text small">
+            Not sure? Pick a quick option above and we'll choose the right urgency for you—you can always change it.
+        </div>
+        <span asp-validation-for="Priority" class="text-danger small"></span>
+    </div>
+
+    <div class="mb-2">
+        <label asp-for="IssueTitle" class="form-label small fw-semibold"></label>
+        <input asp-for="IssueTitle" id="srIssueTitleInput" class="form-control form-control-sm" placeholder="e.g. Request extra pillows or AC not cooling" />
+        <span asp-validation-for="IssueTitle" class="text-danger small"></span>
+    </div>
+
+    <div class="mb-2">
+        <label asp-for="Description" class="form-label small fw-semibold">Details (room, timing, or notes)</label>
+        <textarea asp-for="Description" rows="3" class="form-control form-control-sm" placeholder="Tell your host which room, what happened, or when is a good time to drop by..."></textarea>
+        <span asp-validation-for="Description" class="text-danger small"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="PhotoProofFile" class="form-label small fw-semibold"></label>
+        <input asp-for="PhotoProofFile" type="file" accept="image/jpeg,image/png,image/webp" class="form-control form-control-sm" />
+        <span asp-validation-for="PhotoProofFile" class="text-danger small d-block mt-1"></span>
+    </div>
+
+    <button type="submit" class="btn sn-btn-primary btn-sm w-100">Submit Request</button>
+</form>

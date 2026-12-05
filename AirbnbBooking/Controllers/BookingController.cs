@@ -54,6 +54,9 @@ namespace AirbnbBooking.Controllers
             if (checkIn.Date < DateTime.Today)
                 return Json(new { ok = false, error = "Check-in date cannot be in the past." });
 
+            if ((checkOut.Date - checkIn.Date).Days > 60)
+                return Json(new { ok = false, error = "Maximum short-stay booking duration is 60 nights." });
+
             var prop = await _db.Properties
                 .Include(p => p.SeasonalRates)
                 .FirstOrDefaultAsync(p => p.Id == propertyId && p.IsActive);
@@ -106,6 +109,30 @@ namespace AirbnbBooking.Controllers
             });
         }
 
+        private async Task<PropertyDetailViewModel> BuildPropertyDetailViewModelAsync(Property prop, BookingCreateViewModel bookingForm)
+        {
+            var reviews = await _db.Reviews
+                .Include(r => r.Guest)
+                .Where(r => r.PropertyId == prop.Id && r.IsPublished && r.GuestSubmittedAt != null)
+                .OrderByDescending(r => r.CreatedAt)
+                .ToListAsync();
+
+            var uid = _helper.GetCurrentUserId();
+            bool isWishlisted = uid.HasValue && await _db.Wishlists.AnyAsync(w => w.GuestId == uid.Value && w.PropertyId == prop.Id);
+
+            return new PropertyDetailViewModel
+            {
+                Property = prop,
+                PublishedReviews = reviews,
+                IsWishlisted = isWishlisted,
+                AvgCleanliness = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.CleanlinessRating ?? 5), 2) : 0,
+                AvgAccuracy = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.AccuracyRating ?? 5), 2) : 0,
+                AvgCommunication = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.CommunicationRating ?? 5), 2) : 0,
+                AvgLocation = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.LocationRating ?? 5), 2) : 0,
+                BookingForm = bookingForm
+            };
+        }
+
         // =====================================================================
         // Create Reservation with Serializable Transaction Locking (No Double-Booking)
         // =====================================================================
@@ -115,7 +142,10 @@ namespace AirbnbBooking.Controllers
         public async Task<IActionResult> Create(BookingCreateViewModel vm)
         {
             var prop = await _db.Properties
-                .Include(p => p.SeasonalRates)
+                .Include(p => p.Host)
+                .Include(p => p.Photos.OrderByDescending(ph => ph.IsPrimary).ThenBy(ph => ph.DisplayOrder))
+                .Include(p => p.PropertyAmenities).ThenInclude(pa => pa.Amenity)
+                .Include(p => p.SeasonalRates.OrderBy(s => s.StartDate))
                 .FirstOrDefaultAsync(p => p.Id == vm.PropertyId && p.IsActive);
 
             if (prop == null) return NotFound();
@@ -123,20 +153,18 @@ namespace AirbnbBooking.Controllers
             int guestId = _helper.GetCurrentUserId()!.Value;
             if (prop.HostId == guestId && _helper.GetCurrentUserRole() != "Admin")
             {
-                TempData["Error"] = "Hosts cannot book their own property listing.";
-                return RedirectToAction("Details", "Property", new { id = vm.PropertyId });
+                ModelState.AddModelError("", "Hosts cannot book their own property listing.");
             }
 
             if (vm.GuestCount > prop.MaxGuests)
             {
-                TempData["Error"] = $"Maximum allowed guests for this property is {prop.MaxGuests}.";
-                return RedirectToAction("Details", "Property", new { id = vm.PropertyId });
+                ModelState.AddModelError(nameof(vm.GuestCount), $"Maximum allowed guests for this property is {prop.MaxGuests}.");
             }
 
             if (!ModelState.IsValid)
             {
-                TempData["Error"] = string.Join(" ", ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage));
-                return RedirectToAction("Details", "Property", new { id = vm.PropertyId });
+                var detailVm = await BuildPropertyDetailViewModelAsync(prop, vm);
+                return View("~/Views/Property/Details.cshtml", detailVm);
             }
 
             // Execute inside EF Core Execution Strategy + Serializable Transaction to guarantee zero double-bookings

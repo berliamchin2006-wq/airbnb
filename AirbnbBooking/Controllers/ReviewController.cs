@@ -99,12 +99,10 @@ namespace AirbnbBooking.Controllers
                 return RedirectToAction(nameof(Pending));
             }
 
-            string? savedPhoto = null;
-            if (vm.ReviewPhoto != null)
+            if (vm.ReviewPhoto != null && (ModelState[nameof(vm.ReviewPhoto)]?.Errors.Count ?? 0) == 0)
             {
                 var err = _helper.ValidatePhoto(vm.ReviewPhoto);
                 if (err != null) ModelState.AddModelError(nameof(vm.ReviewPhoto), err);
-                else savedPhoto = _helper.SavePhoto(vm.ReviewPhoto, "reviews");
             }
 
             if (!ModelState.IsValid)
@@ -112,6 +110,8 @@ namespace AirbnbBooking.Controllers
                 vm.PropertyTitle = booking.Property.Title;
                 return View(vm);
             }
+
+            string? savedPhoto = vm.ReviewPhoto != null ? _helper.SavePhoto(vm.ReviewPhoto, "reviews") : null;
 
             int blindDays = int.TryParse(_config["Security:ReviewBlindWindowDays"], out int d) ? d : 14;
             double overall = Math.Round((vm.CleanlinessRating + vm.AccuracyRating + vm.CommunicationRating + vm.LocationRating) / 4.0, 2);
@@ -268,9 +268,10 @@ namespace AirbnbBooking.Controllers
             return RedirectToAction(nameof(Pending));
         }
 
-        // AJAX Helpful Vote (Session-guarded against repeated vote spam)
+        // AJAX Helpful Vote Toggle (Session-persisted like/unlike)
         [AllowAnonymous]
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> HelpfulVote(int id)
         {
             var review = await _db.Reviews.FindAsync(id);
@@ -278,18 +279,26 @@ namespace AirbnbBooking.Controllers
 
             var votedCsv = HttpContext.Session.GetString("VotedReviews") ?? "";
             var votedSet = votedCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
-            if (votedSet.Contains(id.ToString()))
+            string key = id.ToString();
+
+            bool voted;
+            if (votedSet.Contains(key))
             {
-                return Json(new { ok = false, alreadyVoted = true, votes = review.HelpfulVotes });
+                votedSet.Remove(key);
+                review.HelpfulVotes = Math.Max(0, review.HelpfulVotes - 1);
+                voted = false;
+            }
+            else
+            {
+                votedSet.Add(key);
+                review.HelpfulVotes++;
+                voted = true;
             }
 
-            review.HelpfulVotes++;
             await _db.SaveChangesAsync();
-
-            votedSet.Add(id.ToString());
             HttpContext.Session.SetString("VotedReviews", string.Join(',', votedSet));
 
-            return Json(new { ok = true, alreadyVoted = false, votes = review.HelpfulVotes });
+            return Json(new { ok = true, voted, votes = review.HelpfulVotes });
         }
 
         // Flag Review for Admin Moderation

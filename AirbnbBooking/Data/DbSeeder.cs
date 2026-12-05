@@ -1,4 +1,5 @@
 using AirbnbBooking.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace AirbnbBooking.Data
 {
@@ -360,30 +361,37 @@ namespace AirbnbBooking.Data
             // 4. Seed Multi-Image Galleries
             // =================================================================
             db.PropertyPhotos.AddRange(
-                new PropertyPhoto { PropertyId = p1.Id, FileName = "https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?w=1000&q=80", Caption = "Living room overlooking KL skyline", IsPrimary = true, DisplayOrder = 1 },
-                new PropertyPhoto { PropertyId = p1.Id, FileName = "https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?w=1000&q=80", Caption = "Master suite", IsPrimary = false, DisplayOrder = 2 },
-                new PropertyPhoto { PropertyId = p1.Id, FileName = "https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=1000&q=80", Caption = "Spa bathroom", IsPrimary = false, DisplayOrder = 3 },
+                new PropertyPhoto { PropertyId = p1.Id, FileName = "/images/properties/photo-1502672260266-1c1ef2d93688.jpg", Caption = "Living room overlooking KL skyline", IsPrimary = true, DisplayOrder = 1 },
+                new PropertyPhoto { PropertyId = p1.Id, FileName = "/images/properties/photo-1560448204-e02f11c3d0e2.jpg", Caption = "Master suite", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p1.Id, FileName = "/images/properties/photo-1584622650111-993a426fbf0a.jpg", Caption = "Spa bathroom", IsPrimary = false, DisplayOrder = 3 },
 
-                new PropertyPhoto { PropertyId = p2.Id, FileName = "https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=1000&q=80", Caption = "Courtyard facade", IsPrimary = true, DisplayOrder = 1 },
-                new PropertyPhoto { PropertyId = p2.Id, FileName = "https://images.unsplash.com/photo-1513694203232-719a280e022f?w=1000&q=80", Caption = "Heritage dining loft", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p2.Id, FileName = "/images/properties/photo-1512917774080-9991f1c4c750.jpg", Caption = "Courtyard facade", IsPrimary = true, DisplayOrder = 1 },
+                new PropertyPhoto { PropertyId = p2.Id, FileName = "/images/properties/photo-1513694203232-719a280e022f.jpg", Caption = "Heritage dining loft", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p2.Id, FileName = "/images/properties/seeded-p2-heritage-suite.jpg", Caption = "Peranakan heritage bedroom", IsPrimary = false, DisplayOrder = 3 },
 
-                new PropertyPhoto { PropertyId = p3.Id, FileName = "https://images.unsplash.com/photo-1518780664697-55e3ad937233?w=1000&q=80", Caption = "Highland cottage exterior", IsPrimary = true, DisplayOrder = 1 },
-                new PropertyPhoto { PropertyId = p3.Id, FileName = "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?w=1000&q=80", Caption = "Cozy fireplace lounge", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p3.Id, FileName = "/images/properties/photo-1518780664697-55e3ad937233.jpg", Caption = "Highland cottage exterior", IsPrimary = true, DisplayOrder = 1 },
+                new PropertyPhoto { PropertyId = p3.Id, FileName = "/images/properties/photo-1542314831-068cd1dbfeeb.jpg", Caption = "Cozy fireplace lounge", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p3.Id, FileName = "/images/properties/seeded-p3-tea-deck.jpg", Caption = "Misty tea valley morning deck", IsPrimary = false, DisplayOrder = 3 },
 
-                new PropertyPhoto { PropertyId = p4.Id, FileName = "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=1000&q=80", Caption = "Penthouse living lounge", IsPrimary = true, DisplayOrder = 1 },
-                new PropertyPhoto { PropertyId = p4.Id, FileName = "https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?w=1000&q=80", Caption = "Open kitchen & dining", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p4.Id, FileName = "/images/properties/photo-1600585154340-be6161a56a0c.jpg", Caption = "Penthouse living lounge", IsPrimary = true, DisplayOrder = 1 },
+                new PropertyPhoto { PropertyId = p4.Id, FileName = "/images/properties/photo-1600607687939-ce8a6c25118c.jpg", Caption = "Open kitchen & dining", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p4.Id, FileName = "/images/properties/seeded-p4-master-suite.jpg", Caption = "Skyline master suite", IsPrimary = false, DisplayOrder = 3 },
 
-                new PropertyPhoto { PropertyId = p5.Id, FileName = "https://images.unsplash.com/photo-1580587771525-78b9dba3b914?w=1000&q=80", Caption = "Private sunset plunge pool", IsPrimary = true, DisplayOrder = 1 },
-                new PropertyPhoto { PropertyId = p5.Id, FileName = "https://images.unsplash.com/photo-1512915922686-57c11dde9b6b?w=1000&q=80", Caption = "Tropical garden deck", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p5.Id, FileName = "/images/properties/photo-1580587771525-78b9dba3b914.jpg", Caption = "Private sunset plunge pool", IsPrimary = true, DisplayOrder = 1 },
+                new PropertyPhoto { PropertyId = p5.Id, FileName = "/images/properties/photo-1512915922686-57c11dde9b6b.jpg", Caption = "Tropical garden deck", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p5.Id, FileName = "/images/properties/seeded-p5-villa-suite.jpg", Caption = "Tropical sanctuary suite", IsPrimary = false, DisplayOrder = 3 },
 
-                new PropertyPhoto { PropertyId = p6.Id, FileName = "https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=1000&q=80", Caption = "Riverfront studio suite", IsPrimary = true, DisplayOrder = 1 },
-                new PropertyPhoto { PropertyId = p6.Id, FileName = "https://images.unsplash.com/photo-1507089947368-19c1da9775ae?w=1000&q=80", Caption = "Bright kitchen nook", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p6.Id, FileName = "/images/properties/photo-1522708323590-d24dbb6b0267.jpg", Caption = "Riverfront studio suite", IsPrimary = true, DisplayOrder = 1 },
+                new PropertyPhoto { PropertyId = p6.Id, FileName = "/images/properties/photo-1507089947368-19c1da9775ae.jpg", Caption = "Bright kitchen nook", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p6.Id, FileName = "/images/properties/seeded-p6-river-balcony.jpg", Caption = "Melaka riverfront balcony", IsPrimary = false, DisplayOrder = 3 },
 
-                new PropertyPhoto { PropertyId = p7.Id, FileName = "https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?w=1000&q=80", Caption = "Oceanfront bedroom", IsPrimary = true, DisplayOrder = 1 },
-                new PropertyPhoto { PropertyId = p7.Id, FileName = "https://images.unsplash.com/photo-1493809842364-78817add7ffb?w=1000&q=80", Caption = "Sea view living room", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p7.Id, FileName = "/images/properties/photo-1505693416388-ac5ce068fe85.jpg", Caption = "Oceanfront bedroom", IsPrimary = true, DisplayOrder = 1 },
+                new PropertyPhoto { PropertyId = p7.Id, FileName = "/images/properties/photo-1493809842364-78817add7ffb.jpg", Caption = "Sea view living room", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p7.Id, FileName = "/images/properties/seeded-p7-sunset-balcony.jpg", Caption = "Sunset oceanview balcony", IsPrimary = false, DisplayOrder = 3 },
 
-                new PropertyPhoto { PropertyId = p8.Id, FileName = "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=1000&q=80", Caption = "Limestone valley bungalow", IsPrimary = true, DisplayOrder = 1 },
-                new PropertyPhoto { PropertyId = p8.Id, FileName = "https://images.unsplash.com/photo-1600566753376-12c8ab7fb75b?w=1000&q=80", Caption = "Minimalist courtyard", IsPrimary = false, DisplayOrder = 2 }
+                new PropertyPhoto { PropertyId = p8.Id, FileName = "/images/properties/photo-1600596542815-ffad4c1539a9.jpg", Caption = "Limestone valley bungalow", IsPrimary = true, DisplayOrder = 1 },
+                new PropertyPhoto { PropertyId = p8.Id, FileName = "/images/properties/photo-1600566753376-12c8ab7fb75b.jpg", Caption = "Minimalist courtyard", IsPrimary = false, DisplayOrder = 2 },
+                new PropertyPhoto { PropertyId = p8.Id, FileName = "/images/properties/seeded-p8-minimalist-lounge.jpg", Caption = "Limestone hill living lounge", IsPrimary = false, DisplayOrder = 3 }
             );
 
             // =================================================================
@@ -719,6 +727,55 @@ namespace AirbnbBooking.Data
             helper.LogAudit(db, admin.Id, admin.Email, "Security", "SystemInitialized", "StayNest 8-module Airbnb database migrated and seeded with Malaysian properties & bookings.", "Info", "System");
             helper.LogAudit(db, host1.Id, host1.Email, "UserIdentity", "HostVerified", "Host Tan Wei Ming passed identity verification and encrypted banking onboarding.", "Info", "User", host1.Id);
             helper.LogAudit(db, guest1.Id, guest1.Email, "Payment", "PaymentCaptured", "Captured RM 1,812.60 via Credit Card (****4242) for booking SN-2026-1005.", "Info", "Booking", b5.Id);
+        }
+
+        /// <summary>
+        /// Idempotently backfills a curated 3rd showroom photo onto any of the 7 seeded listings
+        /// that exist in pre-existing LocalDB databases with fewer than 3 photos.
+        /// </summary>
+        public static void EnsureSeededShowroomPhotos(DB db)
+        {
+            var thirdPhotoMap = new Dictionary<string, (string FileName, string Caption)>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["George Town Peranakan Heritage Shophouse Loft"] = ("/images/properties/seeded-p2-heritage-suite.jpg", "Peranakan heritage bedroom"),
+                ["Cameron Highlands Misty Tea Valley Cottage"] = ("/images/properties/seeded-p3-tea-deck.jpg", "Misty tea valley morning deck"),
+                ["Sunway Lagoon Canopy Penthouse Suite"] = ("/images/properties/seeded-p4-master-suite.jpg", "Skyline master suite"),
+                ["Langkawi Cenang Sunset Beach Villa & Plunge Pool"] = ("/images/properties/seeded-p5-villa-suite.jpg", "Tropical sanctuary suite"),
+                ["Melaka Jonker Riverfront Balcony Studio"] = ("/images/properties/seeded-p6-river-balcony.jpg", "Melaka riverfront balcony"),
+                ["Kota Kinabalu Jesselton Oceanfront Loft"] = ("/images/properties/seeded-p7-sunset-balcony.jpg", "Sunset oceanview balcony"),
+                ["Ipoh Limestone Valley Minimalist Bungalow"] = ("/images/properties/seeded-p8-minimalist-lounge.jpg", "Limestone hill living lounge")
+            };
+
+            var titles = thirdPhotoMap.Keys.ToList();
+            var props = db.Properties
+                .Include(p => p.Photos)
+                .Where(p => titles.Contains(p.Title))
+                .ToList();
+
+            bool addedAny = false;
+            foreach (var prop in props)
+            {
+                if (!thirdPhotoMap.TryGetValue(prop.Title, out var photoInfo)) continue;
+                if (prop.Photos.Count >= 3) continue;
+                if (prop.Photos.Any(ph => string.Equals(ph.FileName, photoInfo.FileName, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                int nextOrder = prop.Photos.Count > 0 ? prop.Photos.Max(ph => ph.DisplayOrder) + 1 : 1;
+                db.PropertyPhotos.Add(new PropertyPhoto
+                {
+                    PropertyId = prop.Id,
+                    FileName = photoInfo.FileName,
+                    Caption = photoInfo.Caption,
+                    IsPrimary = prop.Photos.Count == 0,
+                    DisplayOrder = nextOrder
+                });
+                addedAny = true;
+            }
+
+            if (addedAny)
+            {
+                db.SaveChanges();
+            }
         }
     }
 }

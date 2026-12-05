@@ -1,68 +1,175 @@
-@model List<UserSessionToken>
+@model SessionsPageViewModel
 @{
-    ViewData["Title"] = "Active Rotating Sessions";
+    ViewData["Title"] = "Signed-In Devices";
 }
-<div class="container-xl py-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
+<div class="container-xl py-4" style="max-width:860px">
+    <div class="d-flex flex-wrap justify-content-between align-items-start mb-4 gap-3">
         <div>
-            <span class="sn-eyebrow">Module 1 · Token Rotation</span>
-            <h2 class="fw-bold mt-1 mb-0">Active Device Sessions</h2>
+            <span class="sn-eyebrow">Account Security</span>
+            <h1 class="h2 fw-bold mt-1 mb-1">Signed-In Devices</h1>
+            <p class="small text-muted mb-0">
+                Review the phones, tablets, and computers currently signed into your StayNest account. If anything looks unfamiliar, sign it out right away.
+            </p>
         </div>
-        <a asp-action="Profile" class="btn sn-btn-ghost btn-sm">Back to Profile</a>
+        <div class="d-flex flex-wrap gap-2">
+            @if (Model.OtherActiveCount > 0)
+            {
+                <form asp-action="RevokeOtherSessions" method="post" onsubmit="return confirm('Sign out all other devices? You will stay signed in on this device.')">
+                    @Html.AntiForgeryToken()
+                    <button type="submit" class="btn btn-sm btn-outline-danger">
+                        <i class="bi bi-shield-x me-1" aria-hidden="true"></i>Sign Out All Other Devices (@Model.OtherActiveCount)
+                    </button>
+                </form>
+            }
+            <a asp-action="Profile" class="btn sn-btn-ghost btn-sm">
+                <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Back to Profile
+            </a>
+        </div>
     </div>
 
-    <div class="sn-card p-4">
-        <div class="table-responsive">
-            <table class="table align-middle mb-0">
-                <thead class="small text-muted">
-                    <tr>
-                        <th>Token Hash (SHA-256)</th>
-                        <th>Device / Agent</th>
-                        <th>IP Address</th>
-                        <th>Issued</th>
-                        <th>Expires</th>
-                        <th>Status</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var s in Model)
-                    {
-                        bool active = !s.IsRevoked && s.ExpiresAt > DateTime.Now;
-                        <tr>
-                            <td class="font-monospace small">@s.TokenHash[..14]…</td>
-                            <td class="small text-truncate" style="max-width:260px">@s.DeviceInfo</td>
-                            <td class="small">@s.IpAddress</td>
-                            <td class="small">@s.CreatedAt.ToString("dd MMM yyyy HH:mm")</td>
-                            <td class="small">@s.ExpiresAt.ToString("dd MMM yyyy")</td>
-                            <td>
-                                @if (active)
-                                {
-                                    <span class="sn-status sn-status-Verified">Active</span>
-                                }
-                                else if (!string.IsNullOrEmpty(s.ReplacedByTokenHash))
-                                {
-                                    <span class="sn-status sn-status-Confirmed">Rotated</span>
-                                }
-                                else
-                                {
-                                    <span class="sn-status sn-status-Cancelled">Revoked</span>
-                                }
-                            </td>
-                            <td class="text-end">
-                                @if (active)
-                                {
-                                    <form asp-action="RevokeSession" method="post">
-                                        @Html.AntiForgeryToken()
-                                        <input type="hidden" name="id" value="@s.Id" />
-                                        <button type="submit" class="btn btn-sm btn-outline-danger">Revoke</button>
-                                    </form>
-                                }
-                            </td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
+    <!-- Active Signed-In Devices -->
+    <div class="sn-card p-4 mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h2 class="h5 fw-bold mb-0">
+                <i class="bi bi-shield-check text-success me-2" aria-hidden="true"></i>Currently Signed In (@Model.ActiveDevices.Count)
+            </h2>
+            <span class="small text-muted">Protected with automatic session renewal</span>
+        </div>
+
+        @if (Model.ActiveDevices.Count == 0)
+        {
+            <div class="sn-soft-box p-4 text-center small text-muted">
+                No active device sessions found.
+            </div>
+        }
+        else
+        {
+            <div class="d-flex flex-column gap-3">
+                @foreach (var d in Model.ActiveDevices)
+                {
+                    <div class="sn-device-card @(d.IsCurrentDevice ? "is-current" : "")">
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                            <div class="d-flex align-items-start gap-3">
+                                <div class="sn-device-icon" aria-hidden="true">
+                                    <i class="bi @d.IconClass"></i>
+                                </div>
+                                <div>
+                                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                                        <span class="fw-bold">@d.FriendlyName</span>
+                                        @if (d.IsCurrentDevice)
+                                        {
+                                            <span class="sn-status sn-status-Verified">
+                                                <i class="bi bi-check-circle-fill" aria-hidden="true"></i>This device
+                                            </span>
+                                        }
+                                        else
+                                        {
+                                            <span class="sn-status sn-status-Confirmed">Active</span>
+                                        }
+                                    </div>
+                                    <div class="small text-muted">
+                                        <i class="bi bi-geo-alt me-1" aria-hidden="true"></i>@d.FriendlyLocation
+                                        <span class="mx-1">·</span>
+                                        Signed in @d.CreatedAt.ToString("dd MMM yyyy 'at' hh:mm tt")
+                                    </div>
+                                    <div class="small text-muted mt-1">
+                                        Stays signed in until @d.ExpiresAt.ToString("dd MMM yyyy")
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div>
+                                <form asp-action="RevokeSession" method="post" onsubmit="@(d.IsCurrentDevice ? "return confirm('Sign out of this device? You will be returned to the login page.')" : "return confirm('Sign out this device now?')")">
+                                    @Html.AntiForgeryToken()
+                                    <input type="hidden" name="id" value="@d.Id" />
+                                    <button type="submit" class="btn btn-sm @(d.IsCurrentDevice ? "sn-btn-ghost" : "btn-outline-danger")">
+                                        <i class="bi bi-box-arrow-right me-1" aria-hidden="true"></i>Sign Out
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <!-- Plain-English Security Tip -->
+    <div class="sn-soft-box p-3 px-4 mb-4 small d-flex align-items-start gap-3">
+        <i class="bi bi-info-circle-fill sn-link-accent fs-5 mt-1" aria-hidden="true"></i>
+        <div>
+            <strong class="d-block mb-1">How StayNest keeps your sign-in safe</strong>
+            <span class="text-muted">
+                Every time your session refreshes automatically, StayNest replaces your previous sign-in key with a brand new one so old keys can never be reused. Changing your password also signs out all other devices immediately.
+            </span>
         </div>
     </div>
+
+    <!-- Collapsible Past Activity & Technical Security Details -->
+    <details class="sn-card p-4">
+        <summary class="fw-semibold d-flex justify-content-between align-items-center" style="cursor:pointer;list-style:none">
+            <span>
+                <i class="bi bi-clock-history me-2 sn-link-accent" aria-hidden="true"></i>
+                Past activity &amp; technical security details
+                <span class="badge bg-secondary-subtle text-body ms-2">@Model.PastActivity.Count past @(Model.PastActivity.Count == 1 ? "record" : "records")</span>
+            </span>
+            <span class="small text-muted">Click to expand <i class="bi bi-chevron-down ms-1" aria-hidden="true"></i></span>
+        </summary>
+
+        <div class="mt-3 pt-3 border-top">
+            <p class="small text-muted mb-3">
+                For security auditing and verification, this log shows recent signed-out, expired, or automatically rotated session keys (stored as one-way SHA-256 hashes).
+            </p>
+            @if (Model.PastActivity.Count == 0 && Model.ActiveDevices.Count == 0)
+            {
+                <div class="small text-muted">No session records available.</div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0 small">
+                        <thead class="text-muted">
+                            <tr>
+                                <th>Device</th>
+                                <th>Network / IP</th>
+                                <th>Signed In</th>
+                                <th>Expires</th>
+                                <th>Status</th>
+                                <th>Key Hash (SHA-256)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in Model.ActiveDevices.Concat(Model.PastActivity))
+                            {
+                                <tr>
+                                    <td>
+                                        <div class="fw-semibold">@item.FriendlyName</div>
+                                        <div class="text-muted text-truncate" style="max-width:240px" title="@item.RawDeviceInfo">@item.RawDeviceInfo</div>
+                                    </td>
+                                    <td class="font-monospace">@item.RawIp</td>
+                                    <td>@item.CreatedAt.ToString("dd MMM yyyy HH:mm")</td>
+                                    <td>@item.ExpiresAt.ToString("dd MMM yyyy")</td>
+                                    <td>
+                                        @if (item.IsActive)
+                                        {
+                                            <span class="sn-status sn-status-Verified">@(item.IsCurrentDevice ? "This device" : "Active")</span>
+                                        }
+                                        else if (item.IsRotated)
+                                        {
+                                            <span class="sn-status sn-status-Confirmed">Rotated</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="sn-status sn-status-Cancelled">Signed Out</span>
+                                        }
+                                    </td>
+                                    <td class="font-monospace text-muted">@item.TokenHashPrefix…</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </details>
 </div>

@@ -1,65 +1,317 @@
 @{
     ViewData["Title"] = "QR Check-In Scanner";
 }
-<div class="container-xl py-4" style="max-width:680px">
+<div class="container-xl py-4" style="max-width:720px">
     <div class="sn-card p-4 p-md-5">
-        <span class="sn-eyebrow">Module 5 · Contactless Check-In</span>
-        <h2 class="fw-bold mt-2 mb-1">Host QR Check-In Scanner</h2>
-        <p class="small text-muted mb-4">Scan the guest's digital QR Check-In Pass via webcam or enter the pass token below to verify and check in instantly.</p>
+        <span class="sn-eyebrow">Module 5 · Contactless Two-Step Check-In</span>
+        <h1 class="h2 fw-bold mt-2 mb-1">Host QR Check-In Scanner</h1>
+        <p class="small text-muted mb-4">
+            Step 1: Scan the guest's QR Check-In Pass or enter their booking reference to review reservation details.
+            Step 2: Verify the guest and click <strong>Confirm Check-In</strong> to mark them checked in.
+        </p>
 
         <div id="qrReader" class="mb-3 rounded overflow-hidden"></div>
-        <div class="text-center mb-4">
-            <button type="button" id="startScanBtn" class="btn sn-btn-dark btn-sm"><i class="bi bi-camera-video me-1"></i>Start Webcam QR Scanner</button>
+        <div class="d-flex justify-content-center gap-2 mb-4">
+            <button type="button" id="startScanBtn" class="btn sn-btn-dark btn-sm">
+                <i class="bi bi-camera-video me-1" aria-hidden="true"></i>Start Webcam QR Scanner
+            </button>
+            <button type="button" id="stopScanBtn" class="btn sn-btn-ghost btn-sm d-none">
+                <i class="bi bi-stop-circle me-1" aria-hidden="true"></i>Stop Camera
+            </button>
         </div>
 
         <form id="verifyQrForm" class="mb-3">
             @Html.AntiForgeryToken()
-            <label class="form-label small fw-semibold">Manual QR Token or Booking Reference</label>
+            <label for="qrTokenInput" class="form-label small fw-semibold">Manual QR Token or Booking Reference</label>
             <div class="input-group">
                 <input type="text" id="qrTokenInput" name="qrToken" class="form-control font-monospace" placeholder="e.g. QR-SN-LGK-1005 or SN-2026-1005" required />
-                <button type="submit" class="btn sn-btn-primary">Verify &amp; Check In</button>
+                <button type="submit" id="lookupQrBtn" class="btn sn-btn-primary">
+                    <i class="bi bi-search me-1" aria-hidden="true"></i>Look Up Pass
+                </button>
             </div>
         </form>
 
-        <div id="qrResult" class="d-none alert sn-alert mt-3"></div>
+        <!-- Step 1: Guest & Booking Preview Card (Read-Only before Confirmation) -->
+        <div id="qrPreviewCard" class="sn-soft-box p-4 mt-3 d-none" aria-live="polite"></div>
+
+        <!-- Step 2: Confirmation / Error Result Banner -->
+        <div id="qrResult" class="d-none alert sn-alert mt-3" aria-live="polite"></div>
     </div>
 </div>
 
 @section Scripts {
-    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <script src="~/lib/html5-qrcode/html5-qrcode.min.js"></script>
     <script>
-        async function verifyToken(token) {
-            const anti = document.querySelector('#verifyQrForm input[name="__RequestVerificationToken"]').value;
-            const formData = new FormData();
-            formData.append('qrToken', token);
-            formData.append('__RequestVerificationToken', anti);
+        const previewCard = document.getElementById('qrPreviewCard');
+        const resultBox = document.getElementById('qrResult');
+        const tokenInput = document.getElementById('qrTokenInput');
+        const lookupBtn = document.getElementById('lookupQrBtn');
+        const startScanBtn = document.getElementById('startScanBtn');
+        const stopScanBtn = document.getElementById('stopScanBtn');
 
-            const res = await fetch('/Stay/VerifyQr', { method: 'POST', body: formData });
-            const data = await res.json();
-            const box = document.getElementById('qrResult');
-            box.classList.remove('d-none', 'sn-alert-success', 'sn-alert-danger');
-            box.classList.add(data.ok ? 'sn-alert-success' : 'sn-alert-danger');
-            box.innerHTML = data.ok
-                ? `<strong>${data.message}</strong><div class="small mt-1">${data.property} · ${data.reference} · <a href="/Booking/Details/${data.bookingId}" class="fw-bold">Open Booking →</a></div>`
-                : `<strong>Verification Failed:</strong> ${data.message}`;
+        function getAntiToken() {
+            return document.querySelector('#verifyQrForm input[name="__RequestVerificationToken"]')?.value || '';
+        }
+
+        function resetScannerView() {
+            previewCard.classList.add('d-none');
+            previewCard.replaceChildren();
+            resultBox.classList.add('d-none');
+            resultBox.replaceChildren();
+            tokenInput.value = '';
+            tokenInput.focus();
+        }
+
+        function showBanner(ok, heading, bodyText, bookingId, propertyText, referenceText) {
+            resultBox.classList.remove('d-none', 'sn-alert-success', 'sn-alert-danger', 'sn-alert-info');
+            resultBox.classList.add(ok ? 'sn-alert-success' : 'sn-alert-danger');
+            resultBox.replaceChildren();
+
+            const title = document.createElement('strong');
+            title.textContent = heading;
+            resultBox.appendChild(title);
+
+            if (bodyText) {
+                const p = document.createElement('div');
+                p.className = 'small mt-1';
+                p.textContent = bodyText;
+                resultBox.appendChild(p);
+            }
+
+            if (ok && bookingId) {
+                const actions = document.createElement('div');
+                actions.className = 'd-flex flex-wrap align-items-center gap-3 small mt-2';
+
+                const meta = document.createElement('span');
+                meta.textContent = `${propertyText} · ${referenceText}`;
+                actions.appendChild(meta);
+
+                const link = document.createElement('a');
+                link.setAttribute('href', `/Booking/Details/${parseInt(bookingId, 10) || 0}`);
+                link.className = 'fw-bold text-decoration-none sn-link-accent';
+                link.textContent = 'Open Booking →';
+                actions.appendChild(link);
+
+                const nextBtn = document.createElement('button');
+                nextBtn.type = 'button';
+                nextBtn.className = 'btn btn-sm sn-btn-ghost ms-auto';
+                nextBtn.textContent = 'Scan Next Guest';
+                nextBtn.addEventListener('click', resetScannerView);
+                actions.appendChild(nextBtn);
+
+                resultBox.appendChild(actions);
+            }
+        }
+
+        function makeDetailRow(label, value) {
+            const col = document.createElement('div');
+            col.className = 'col-sm-6';
+            const lbl = document.createElement('div');
+            lbl.className = 'small text-muted';
+            lbl.textContent = label;
+            const val = document.createElement('div');
+            val.className = 'small fw-semibold';
+            val.textContent = value;
+            col.append(lbl, val);
+            return col;
+        }
+
+        async function confirmCheckIn(qrToken, confirmBtn) {
+            if (confirmBtn) {
+                confirmBtn.disabled = true;
+                confirmBtn.textContent = 'Confirming Check-In...';
+            }
+            try {
+                const formData = new FormData();
+                formData.append('qrToken', qrToken);
+                formData.append('__RequestVerificationToken', getAntiToken());
+
+                const res = await fetch('/Stay/ConfirmQrCheckIn', { method: 'POST', body: formData });
+                const data = await res.json();
+
+                if (data.ok) {
+                    previewCard.classList.add('d-none');
+                    previewCard.replaceChildren();
+                    showBanner(
+                        true,
+                        String(data.message ?? 'Guest checked in!'),
+                        data.checkedInAt ? `Recorded at ${String(data.checkedInAt)}.` : '',
+                        data.bookingId,
+                        String(data.property ?? ''),
+                        String(data.reference ?? '')
+                    );
+                } else {
+                    if (confirmBtn) {
+                        confirmBtn.disabled = false;
+                        confirmBtn.textContent = 'Confirm Check-In';
+                    }
+                    showBanner(false, 'Check-In Blocked', String(data.message ?? 'Unable to confirm check-in.'));
+                }
+            } catch {
+                if (confirmBtn) {
+                    confirmBtn.disabled = false;
+                    confirmBtn.textContent = 'Confirm Check-In';
+                }
+                showBanner(false, 'Network Error', 'Could not reach server. Please try again.');
+            }
+        }
+
+        function renderPreviewCard(data) {
+            previewCard.replaceChildren();
+            previewCard.classList.remove('d-none');
+            resultBox.classList.add('d-none');
+
+            // Top header row
+            const header = document.createElement('div');
+            header.className = 'd-flex flex-wrap justify-content-between align-items-start gap-2 pb-3 mb-3 border-bottom';
+
+            const left = document.createElement('div');
+            const badgeLine = document.createElement('div');
+            badgeLine.className = 'd-flex flex-wrap align-items-center gap-2 mb-1';
+
+            const stepBadge = document.createElement('span');
+            stepBadge.className = 'badge bg-dark-subtle text-body';
+            stepBadge.textContent = 'Step 2 · Host Review';
+            badgeLine.appendChild(stepBadge);
+
+            const statusBadge = document.createElement('span');
+            statusBadge.className = `sn-status sn-status-${String(data.status ?? 'Pending')}`;
+            statusBadge.textContent = String(data.status ?? '');
+            badgeLine.appendChild(statusBadge);
+
+            const propTitle = document.createElement('h2');
+            propTitle.className = 'h6 fw-bold mb-0';
+            propTitle.textContent = String(data.propertyTitle ?? '');
+
+            const refLine = document.createElement('div');
+            refLine.className = 'small text-muted font-monospace';
+            refLine.textContent = `Ref: ${String(data.reference ?? '')}`;
+
+            left.append(badgeLine, propTitle, refLine);
+
+            const openLink = document.createElement('a');
+            openLink.setAttribute('href', `/Booking/Details/${parseInt(data.bookingId, 10) || 0}`);
+            openLink.className = 'btn btn-sm sn-btn-ghost';
+            openLink.textContent = 'Open Booking';
+
+            header.append(left, openLink);
+            previewCard.appendChild(header);
+
+            // Guest & Stay Metadata Grid
+            const grid = document.createElement('div');
+            grid.className = 'row g-3 mb-3';
+            grid.append(
+                makeDetailRow('Guest Name', `${String(data.guestName ?? '')} (${String(data.identityStatus ?? 'Unverified')})`),
+                makeDetailRow('Stay Dates', `${String(data.checkInDate ?? '')} – ${String(data.checkOutDate ?? '')}`),
+                makeDetailRow('Contact Email', String(data.guestEmail ?? '')),
+                makeDetailRow('Phone & Party Size', `${String(data.guestPhone ?? '—')} · ${parseInt(data.guestCount, 10) || 1} guest(s)`)
+            );
+            previewCard.appendChild(grid);
+
+            // Status notice & action buttons
+            if (data.canCheckIn) {
+                const notice = document.createElement('div');
+                notice.className = 'alert sn-alert sn-alert-info py-2 px-3 small mb-3';
+                notice.textContent = 'Pass verified (no changes saved yet). Confirm the guest\'s identity before checking them in.';
+                previewCard.appendChild(notice);
+
+                const actions = document.createElement('div');
+                actions.className = 'd-flex flex-wrap gap-2';
+
+                const confirmBtn = document.createElement('button');
+                confirmBtn.type = 'button';
+                confirmBtn.className = 'btn sn-btn-primary';
+                const ico = document.createElement('i');
+                ico.className = 'bi bi-check2-circle me-1';
+                ico.setAttribute('aria-hidden', 'true');
+                confirmBtn.append(ico, document.createTextNode('Confirm Check-In'));
+                confirmBtn.addEventListener('click', () => confirmCheckIn(String(data.qrToken || data.reference || ''), confirmBtn));
+
+                const cancelBtn = document.createElement('button');
+                cancelBtn.type = 'button';
+                cancelBtn.className = 'btn sn-btn-ghost';
+                cancelBtn.textContent = 'Cancel / Scan Another';
+                cancelBtn.addEventListener('click', resetScannerView);
+
+                actions.append(confirmBtn, cancelBtn);
+                previewCard.appendChild(actions);
+            } else {
+                const warn = document.createElement('div');
+                warn.className = 'alert sn-alert sn-alert-danger py-2 px-3 small mb-3';
+                warn.textContent = String(data.blockReason || data.message || 'This booking cannot be checked in right now.');
+                previewCard.appendChild(warn);
+
+                const scanBtn = document.createElement('button');
+                scanBtn.type = 'button';
+                scanBtn.className = 'btn btn-sm sn-btn-ghost';
+                scanBtn.textContent = 'Scan Another Pass';
+                scanBtn.addEventListener('click', resetScannerView);
+                previewCard.appendChild(scanBtn);
+            }
+        }
+
+        async function lookupToken(token) {
+            const clean = (token || '').trim();
+            if (!clean) return;
+
+            lookupBtn.disabled = true;
+            try {
+                const formData = new FormData();
+                formData.append('qrToken', clean);
+                formData.append('__RequestVerificationToken', getAntiToken());
+
+                const res = await fetch('/Stay/LookupQr', { method: 'POST', body: formData });
+                const data = await res.json();
+
+                if (data.ok) {
+                    renderPreviewCard(data);
+                } else {
+                    previewCard.classList.add('d-none');
+                    previewCard.replaceChildren();
+                    showBanner(false, 'Lookup Failed', String(data.message ?? 'No reservation matched that token.'));
+                }
+            } catch {
+                showBanner(false, 'Network Error', 'Unable to look up QR pass right now.');
+            } finally {
+                lookupBtn.disabled = false;
+            }
         }
 
         document.getElementById('verifyQrForm')?.addEventListener('submit', e => {
             e.preventDefault();
-            verifyToken(document.getElementById('qrTokenInput').value);
+            lookupToken(tokenInput.value);
         });
 
-        document.getElementById('startScanBtn')?.addEventListener('click', () => {
+        let activeScanner = null;
+        async function stopActiveScanner() {
+            if (activeScanner) {
+                try { await activeScanner.stop(); } catch { }
+                activeScanner = null;
+            }
+            stopScanBtn?.classList.add('d-none');
+        }
+
+        startScanBtn?.addEventListener('click', async () => {
+            await stopActiveScanner();
             const scanner = new Html5Qrcode("qrReader");
+            activeScanner = scanner;
             scanner.start(
                 { facingMode: "environment" },
                 { fps: 10, qrbox: { width: 220, height: 220 } },
                 decodedText => {
-                    document.getElementById('qrTokenInput').value = decodedText;
-                    scanner.stop().catch(() => {});
-                    verifyToken(decodedText);
+                    tokenInput.value = decodedText;
+                    stopActiveScanner();
+                    lookupToken(decodedText);
                 }
-            ).catch(() => alert('Camera access denied or no webcam detected. Use manual token entry below.'));
+            ).then(() => {
+                stopScanBtn?.classList.remove('d-none');
+            }).catch(() => {
+                activeScanner = null;
+                alert('Camera access denied or no webcam detected. Use manual token entry below.');
+            });
         });
+
+        stopScanBtn?.addEventListener('click', () => { stopActiveScanner(); });
+        window.addEventListener('beforeunload', () => { stopActiveScanner(); });
     </script>
 }

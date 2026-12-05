@@ -1,56 +1,23 @@
 @model PropertyDetailViewModel
 @inject Helper Helper
+@using System.Text.Json
 @{
     var p = Model.Property;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     ViewData["Title"] = p.Title;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     var photos = p.Photos.OrderByDescending(ph => ph.IsPrimary).ThenBy(ph => ph.DisplayOrder).ToList();
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     string mainImg = Helper.ResolveOptimizedPhotoUrl(photos.FirstOrDefault()?.FileName, "properties", 960, 640);
     bool hasMultiplePhotos = photos.Count > 1;
+    string galleryModifier = photos.Count switch
+    {
+        <= 1 => "sn-gallery-single",
+        2 => "sn-gallery-two",
+        _ => ""
+    };
+    var lightboxPhotos = photos.Select((ph, idx) => new
+    {
+        url = Helper.ResolvePhotoUrl(ph.FileName, "properties"),
+        caption = string.IsNullOrWhiteSpace(ph.Caption) ? $"{p.Title} — Photo {idx + 1}" : ph.Caption
+    }).ToList();
     string policySummary = p.CancellationPolicy switch
     {
         "Strict" => "50% refund up to 7 days before check-in.",
@@ -58,6 +25,8 @@
         _ => "Full refund up to 24 hours before check-in."
     };
     string activeCurrency = Helper.GetActiveCurrency();
+    ViewData["BookingProperty"] = p;
+    ViewData["ActiveCurrency"] = activeCurrency;
 }
 <div class="container-xl py-4">
     <!-- Header -->
@@ -87,22 +56,29 @@
             </button>
             @if (Helper.IsOwnerOrAdmin(p.HostId))
             {
-                <a asp-action="Edit" asp-route-id="@p.Id" class="btn sn-btn-dark btn-sm"><i class="bi bi-pencil me-1" aria-hidden="true"></i>Edit Listing</a>
+                <a asp-controller="Property" asp-action="Edit" asp-route-id="@p.Id" class="btn sn-btn-dark btn-sm"><i class="bi bi-pencil me-1" aria-hidden="true"></i>Edit Listing</a>
             }
         </div>
     </div>
 
-    <!-- Multi-Photo Gallery (No duplicate single-photo repetition, fixed height grid) -->
-    <div class="sn-gallery @(hasMultiplePhotos ? "" : "sn-gallery-single") mb-4">
-        <img src="@mainImg" alt="@p.Title main view" width="960" height="640" fetchpriority="high" decoding="async" class="sn-gallery-main" />
+    <!-- Adaptive Multi-Photo Gallery (Balanced for 1, 2, 3, or 4+ photos + Lightbox) -->
+    <div class="sn-gallery @galleryModifier mb-4">
+        <button type="button" class="sn-gallery-tile sn-gallery-tile-main" data-photo-index="0" aria-label="View main photo in full screen">
+            <img src="@mainImg" alt="@(photos.FirstOrDefault()?.Caption ?? $"{p.Title} main view")" width="960" height="640" fetchpriority="high" decoding="async" class="sn-gallery-main" />
+        </button>
         @if (hasMultiplePhotos)
         {
             <div class="sn-gallery-side">
                 @for (int i = 1; i < Math.Min(3, photos.Count); i++)
                 {
-                    <img src="@Helper.ResolveOptimizedPhotoUrl(photos[i].FileName, "properties", 520, 340)" alt="@p.Title gallery photo @(i + 1)" width="520" height="340" decoding="async" />
+                    <button type="button" class="sn-gallery-tile" data-photo-index="@i" aria-label="View gallery photo @(i + 1) in full screen">
+                        <img src="@Helper.ResolveOptimizedPhotoUrl(photos[i].FileName, "properties", 520, 340)" alt="@(photos[i].Caption ?? $"{p.Title} gallery photo {i + 1}")" width="520" height="340" decoding="async" />
+                    </button>
                 }
             </div>
+            <button type="button" class="btn sn-gallery-more-btn" data-photo-index="0">
+                <i class="bi bi-grid-3x3-gap me-1" aria-hidden="true"></i>View all @photos.Count photos
+            </button>
         }
     </div>
 
@@ -122,21 +98,6 @@
                 <h2 class="h5 fw-bold mb-3">Amenities included</h2>
                 <div class="row g-2 mb-4">
                     @foreach (var pa in p.PropertyAmenities)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                     {
                         <div class="col-6 col-md-4">
                             <div class="sn-soft-box px-3 py-2 small d-flex align-items-center gap-2">
@@ -148,21 +109,6 @@
                 </div>
 
                 @if (p.SeasonalRates.Any())
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                 {
                     <h2 class="h5 fw-bold mb-2">Seasonal &amp; Holiday Rates</h2>
                     <div class="table-responsive mb-4">
@@ -176,21 +122,6 @@
                             </thead>
                             <tbody>
                                 @foreach (var sr in p.SeasonalRates)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                                 {
                                     <tr>
                                         <td class="fw-semibold">@sr.SeasonName</td>
@@ -227,40 +158,9 @@
                 </div>
 
                 @if (Model.PublishedReviews.Count > 0)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                 {
                     <div class="row g-3 mb-4">
-                        @foreach (var metric in new[] { ("Cleanliness", Model.AvgCleanliness), ("Accuracy",
-                    Model.AvgAccuracy), ("Communication", Model.AvgCommunication), ("Location", Model.AvgLocation) })
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                        @foreach (var metric in new[] { ("Cleanliness", Model.AvgCleanliness), ("Accuracy", Model.AvgAccuracy), ("Communication", Model.AvgCommunication), ("Location", Model.AvgLocation) })
                         {
                             <div class="col-6 col-md-3">
                                 <div class="sn-soft-box p-2 text-center sn-num">
@@ -272,7 +172,6 @@
                     </div>
 
                     @foreach (var rev in Model.PublishedReviews)
-
                     {
                         <div class="border-top pt-3 mt-3">
                             <div class="d-flex justify-content-between align-items-start">
@@ -284,81 +183,42 @@
                             </div>
                             <p class="small mt-2 mb-2">@rev.Comment</p>
                             @if (!string.IsNullOrEmpty(rev.PhotoPath))
-
                             {
                                 <img src="@Helper.ResolvePhotoUrl(rev.PhotoPath, "reviews")" alt="Photo submitted by @rev.Guest.FullName" loading="lazy" decoding="async" class="rounded mb-2" style="max-height:130px" />
                             }
                             @if (!string.IsNullOrEmpty(rev.HostReply))
-
                             {
                                 <div class="sn-soft-box p-2 px-3 small mb-2">
                                     <strong>Host reply:</strong> @rev.HostReply
                                 </div>
                             }
                             <div class="d-flex align-items-center gap-3 small">
-                                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-muted helpful-btn" data-id="@rev.Id">
-                                    <i class="bi bi-hand-thumbs-up me-1" aria-hidden="true"></i>Helpful (<span class="vote-count sn-num">@rev.HelpfulVotes</span>)
+                                @{
+                                    bool isHelpfulVoted = Model.VotedReviewIds.Contains(rev.Id);
+                                }
+                                <button type="button"
+                                        class="sn-helpful-btn helpful-btn @(isHelpfulVoted ? "is-voted" : "")"
+                                        data-id="@rev.Id"
+                                        aria-pressed="@(isHelpfulVoted ? "true" : "false")"
+                                        aria-label="@(isHelpfulVoted ? "Remove helpful vote" : "Mark review as helpful")">
+                                    <i class="bi @(isHelpfulVoted ? "bi-hand-thumbs-up-fill" : "bi-hand-thumbs-up")" aria-hidden="true"></i>
+                                    <span>Helpful</span>
+                                    <span class="vote-count sn-num">(@rev.HelpfulVotes)</span>
                                 </button>
                                 @if (User.Identity?.IsAuthenticated == true)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                                 {
                                     <form asp-controller="Review" asp-action="FlagReview" method="post" class="d-inline" onsubmit="return confirm('Report this review to StayNest moderators?')">
                                         @Html.AntiForgeryToken()
                                         <input type="hidden" name="id" value="@rev.Id" />
                                         <input type="hidden" name="reason" value="Reported by user from listing page" />
-                                        <button type="submit"
-                                            class="btn btn-link btn-sm p-0 text-decoration-none text-muted">Report</button>
+                                        <button type="submit" class="btn btn-link btn-sm p-0 text-decoration-none text-muted">Report</button>
                                     </form>
                                 }
                             </div>
                         </div>
                     }
                 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                 else
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                 {
                     <p class="small text-muted mb-0">No published reviews yet. Reviews appear automatically once both guest and host submit or after the 14-day review window.</p>
                 }
@@ -400,114 +260,7 @@
                     <div id="bookedDatesList" class="text-muted"></div>
                 </div>
 
-                <form asp-controller="Booking" asp-action="Create" method="post" id="bookingForm">
-                    @Html.AntiForgeryToken()
-                    <input type="hidden" name="PropertyId" value="@p.Id" />
-
-                    <div class="row g-2 mb-2">
-                        <div class="col-6">
-                            <label for="bkCheckIn" class="form-label small fw-semibold mb-1">Check-In</label>
-                            <input type="date" id="bkCheckIn" name="CheckInDate"
-                                value="@Model.BookingForm.CheckInDate.ToString("yyyy-MM-dd")"
-                                min="@DateTime.Today.ToString("yyyy-MM-dd")" class="form-control form-control-sm"
-                                required />
-                        </div>
-                        <div class="col-6">
-                            <label for="bkCheckOut" class="form-label small fw-semibold mb-1">Check-Out</label>
-                            <input type="date" id="bkCheckOut" name="CheckOutDate"
-                                value="@Model.BookingForm.CheckOutDate.ToString("yyyy-MM-dd")"
-                                min="@DateTime.Today.AddDays(1).ToString("yyyy-MM-dd")"
-                                class="form-control form-control-sm" required />
-                        </div>
-                    </div>
-
-                    <div class="mb-2">
-                        <label for="bkGuests" class="form-label small fw-semibold mb-1">Guests (max @p.MaxGuests)</label>
-                        <input type="number" id="bkGuests" name="GuestCount" value="@Model.BookingForm.GuestCount" min="1" max="@p.MaxGuests" class="form-control form-control-sm" required />
-                    </div>
-
-                    <div class="mb-2">
-                        <label for="bkPromo" class="form-label small fw-semibold mb-1">Promo Code</label>
-                        <div class="input-group input-group-sm">
-                            <input type="text" id="bkPromo" name="PromoCode" class="form-control text-uppercase" placeholder="Optional voucher code" />
-                            <button type="button" id="applyPromoBtn" class="btn sn-btn-ghost">Apply</button>
-                        </div>
-                        <div id="promoFeedback" class="small mt-1" aria-live="polite"></div>
-                    </div>
-
-                    <details class="mb-3">
-                        <summary class="small fw-semibold text-muted" style="cursor:pointer">Add special request (optional)</summary>
-                        <div class="mt-2">
-                            <label for="bkRequests" class="visually-hidden">Special Requests</label>
-                            <textarea id="bkRequests" name="SpecialRequests" rows="2" class="form-control form-control-sm" placeholder="Arrival time, extra pillows..."></textarea>
-                        </div>
-                    </details>
-
-                    <!-- Live AJAX Price Breakdown (Synced to Active Currency) -->
-                    <div id="priceError" class="alert sn-alert sn-alert-danger small py-2 d-none" role="alert" aria-live="assertive"></div>
-                    <div id="priceBreakdown" class="sn-soft-box p-3 small mb-3" aria-live="polite">
-                        <div class="d-flex justify-content-between mb-1"><span>Stay subtotal (<span id="pbNights">3</span> nights)</span><strong id="pbSub">—</strong></div>
-                        <div class="d-flex justify-content-between mb-1"><span>Cleaning fee</span><span id="pbClean">—</span></div>
-                        <div class="d-flex justify-content-between mb-1"><span>Service tax (10%)</span><span id="pbTax">—</span></div>
-                        <div id="pbDiscRow" class="d-flex justify-content-between mb-1 text-success d-none"><span>Promo discount</span><span id="pbDisc">—</span></div>
-                        <hr class="my-2" />
-                        <div class="d-flex justify-content-between fs-6 fw-bold"><span>Total (@activeCurrency)</span><span id="pbTotal">—</span></div>
-                    </div>
-
-                    @if (User.Identity?.IsAuthenticated == true)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                    {
-                        <button type="submit" id="reserveBtn" class="btn sn-btn-primary w-100 py-2">Reserve &amp; Continue to Payment</button>
-                    }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                    else
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                    {
-                        <a asp-controller="Account" asp-action="Login" asp-route-returnUrl="@($"/Property/Details/{p.Id}?checkIn={Model.BookingForm.CheckInDate:yyyy-MM-dd}&checkOut={Model.BookingForm.CheckOutDate:yyyy-MM-dd}&guests={Model.BookingForm.GuestCount}")" class="btn sn-btn-primary w-100 py-2">Sign In to Reserve</a>
-                    }
-                </form>
+                <partial name="~/Views/Property/_BookingForm.cshtml" model="Model.BookingForm" />
 
                 <div class="text-center small text-muted mt-3">
                     <i class="bi bi-shield-check me-1 text-success" aria-hidden="true"></i>Instant availability lock · @p.CancellationPolicy cancellation
@@ -517,8 +270,47 @@
     </div>
 </div>
 
+<!-- Showroom Gallery Lightbox Modal -->
+@if (photos.Count > 0)
+{
+    <div class="modal fade" id="galleryLightboxModal" tabindex="-1" aria-labelledby="galleryLightboxTitle" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header border-bottom">
+                    <div>
+                        <h2 class="h6 fw-bold modal-title mb-0" id="galleryLightboxTitle">@p.Title</h2>
+                        <div class="small text-muted" id="lightboxCaption"></div>
+                    </div>
+                    <div class="d-flex align-items-center gap-3">
+                        <span class="small fw-semibold sn-num text-muted" id="lightboxCounter"></span>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close gallery"></button>
+                    </div>
+                </div>
+                <div class="modal-body p-3 text-center">
+                    <div class="position-relative">
+                        <img id="lightboxImage" src="@mainImg" alt="@p.Title showroom photo" class="img-fluid rounded" style="max-height:70vh;object-fit:contain" />
+                        @if (photos.Count > 1)
+                        {
+                            <button type="button" id="lightboxPrev" class="btn sn-icon-btn position-absolute top-50 start-0 translate-middle-y ms-2" aria-label="Previous photo">
+                                <i class="bi bi-chevron-left" aria-hidden="true"></i>
+                            </button>
+                            <button type="button" id="lightboxNext" class="btn sn-icon-btn position-absolute top-50 end-0 translate-middle-y me-2" aria-label="Next photo">
+                                <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                            </button>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 @section Scripts {
+    <partial name="_ValidationScriptsPartial" />
     <script>
+        const detailPropertyTitle = @Html.Raw(JsonSerializer.Serialize(p.Title));
+        const detailPropertyCity = @Html.Raw(JsonSerializer.Serialize(p.City));
+
         // 1. Lazy-load Leaflet & init property map only when scrolled near viewport
         let mapLoaded = false;
         const mapEl = document.getElementById('detailMap');
@@ -527,18 +319,24 @@
             mapLoaded = true;
             const link = document.createElement('link');
             link.rel = 'stylesheet';
-            link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+            link.href = '/lib/leaflet/leaflet.css';
             document.head.appendChild(link);
 
             const script = document.createElement('script');
-            script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+            script.src = '/lib/leaflet/leaflet.js';
             script.onload = () => {
                 const detailMap = L.map('detailMap').setView([@p.Latitude, @p.Longitude], 14);
                 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                     attribution: '&copy; OpenStreetMap contributors'
                 }).addTo(detailMap);
+
+                const popupEl = document.createElement('div');
+                const titleEl = document.createElement('strong');
+                titleEl.textContent = detailPropertyTitle;
+                popupEl.append(titleEl, document.createElement('br'), document.createTextNode(detailPropertyCity));
+
                 L.marker([@p.Latitude, @p.Longitude]).addTo(detailMap)
-                    .bindPopup("<strong>@p.Title.Replace("\"", "")</strong><br/>@p.City").openPopup();
+                    .bindPopup(popupEl).openPopup();
             };
             document.body.appendChild(script);
         }
@@ -623,6 +421,17 @@
             grid.innerHTML = html;
         }
 
+        function revalidateBookingDates() {
+            if (!window.jQuery) return;
+            const $form = window.jQuery('#bookingForm');
+            const validator = $form.data('validator');
+            if (!validator) return;
+            const ciEl = document.getElementById('bkCheckIn');
+            const coEl = document.getElementById('bkCheckOut');
+            if (ciEl) validator.element(ciEl);
+            if (coEl) validator.element(coEl);
+        }
+
         document.getElementById('calPrev')?.addEventListener('click', () => { calCursor.setMonth(calCursor.getMonth() - 1); renderAvailCalendar(); });
         document.getElementById('calNext')?.addEventListener('click', () => { calCursor.setMonth(calCursor.getMonth() + 1); renderAvailCalendar(); });
         document.getElementById('calGrid')?.addEventListener('click', e => {
@@ -647,6 +456,7 @@
                 coEl.value = ymd;
                 pickingCheckout = false;
             }
+            revalidateBookingDates();
             renderAvailCalendar();
             refreshPrice();
         });
@@ -657,9 +467,14 @@
                 bookedRanges = ranges || [];
                 if (bookedRanges.length > 0) {
                     document.getElementById('bookedDatesBox').classList.remove('d-none');
-                    document.getElementById('bookedDatesList').innerHTML = bookedRanges
-                        .map(r => `<span class="badge bg-danger-subtle text-danger me-1 mb-1">${r.start} to ${r.end}</span>`)
-                        .join('');
+                    const listEl = document.getElementById('bookedDatesList');
+                    listEl.replaceChildren();
+                    bookedRanges.forEach(r => {
+                        const badge = document.createElement('span');
+                        badge.className = 'badge bg-danger-subtle text-danger me-1 mb-1';
+                        badge.textContent = `${r.start} to ${r.end}`;
+                        listEl.appendChild(badge);
+                    });
                 }
             })
             .catch(() => {})
@@ -707,12 +522,17 @@
                     discRow.classList.add('d-none');
                 }
 
+                promoFb.replaceChildren();
                 if (data.promoInvalid) {
-                    promoFb.innerHTML = `<span class="text-danger">${data.promoMessage}</span>`;
+                    const span = document.createElement('span');
+                    span.className = 'text-danger';
+                    span.textContent = String(data.promoMessage ?? '');
+                    promoFb.appendChild(span);
                 } else if (data.promoMessage) {
-                    promoFb.innerHTML = `<span class="${data.discount > 0 ? 'text-success' : 'text-warning'}">${data.promoMessage}</span>`;
-                } else {
-                    promoFb.textContent = '';
+                    const span = document.createElement('span');
+                    span.className = data.discount > 0 ? 'text-success' : 'text-warning';
+                    span.textContent = String(data.promoMessage ?? '');
+                    promoFb.appendChild(span);
                 }
             } catch {
                 errBox.textContent = 'Could not verify availability right now. Please try again.';
@@ -722,22 +542,80 @@
             }
         }
 
-        document.getElementById('bkCheckIn')?.addEventListener('change', () => { renderAvailCalendar(); refreshPrice(); });
-        document.getElementById('bkCheckOut')?.addEventListener('change', () => { renderAvailCalendar(); refreshPrice(); });
+        document.getElementById('bkCheckIn')?.addEventListener('change', () => { revalidateBookingDates(); renderAvailCalendar(); refreshPrice(); });
+        document.getElementById('bkCheckOut')?.addEventListener('change', () => { revalidateBookingDates(); renderAvailCalendar(); refreshPrice(); });
         document.getElementById('applyPromoBtn')?.addEventListener('click', refreshPrice);
         refreshPrice();
 
-        // 4. AJAX Helpful Review Vote (Prevents duplicate clicks)
+        // 4. AJAX Toggleable Helpful Review Vote (Visual thumbs-up fill + pop animation + session persistence)
         document.querySelectorAll('.helpful-btn').forEach(btn => {
             btn.addEventListener('click', async () => {
-                const res = await fetch(`/Review/HelpfulVote?id=${btn.dataset.id}`, { method: 'POST' });
-                if (res.ok) {
-                    const data = await res.json();
-                    btn.querySelector('.vote-count').textContent = data.votes;
-                    btn.disabled = true;
-                    btn.classList.add('text-success', 'fw-semibold');
+                if (btn.dataset.busy === '1') return;
+                btn.dataset.busy = '1';
+                try {
+                    const res = await fetch(`/Review/HelpfulVote?id=${encodeURIComponent(btn.dataset.id)}`, {
+                        method: 'POST',
+                        headers: { 'RequestVerificationToken': window.getCsrfToken ? window.getCsrfToken() : '' }
+                    });
+                    if (res.ok) {
+                        const data = await res.json();
+                        const countEl = btn.querySelector('.vote-count');
+                        if (countEl) countEl.textContent = `(${data.votes})`;
+                        const voted = Boolean(data.voted);
+                        btn.classList.toggle('is-voted', voted);
+                        btn.setAttribute('aria-pressed', voted ? 'true' : 'false');
+                        btn.setAttribute('aria-label', voted ? 'Remove helpful vote' : 'Mark review as helpful');
+                        const icon = btn.querySelector('i');
+                        if (icon) {
+                            icon.className = voted ? 'bi bi-hand-thumbs-up-fill' : 'bi bi-hand-thumbs-up';
+                        }
+                        btn.classList.remove('is-popping');
+                        void btn.offsetWidth;
+                        btn.classList.add('is-popping');
+                    }
+                } finally {
+                    btn.dataset.busy = '0';
                 }
             });
         });
+
+        // 5. Showroom Gallery Lightbox Viewer
+        const galleryPhotos = @Html.Raw(JsonSerializer.Serialize(lightboxPhotos));
+        const lightboxEl = document.getElementById('galleryLightboxModal');
+        if (lightboxEl && galleryPhotos.length > 0) {
+            let currentSlide = 0;
+            const imgEl = document.getElementById('lightboxImage');
+            const capEl = document.getElementById('lightboxCaption');
+            const cntEl = document.getElementById('lightboxCounter');
+
+            function showSlide(idx) {
+                currentSlide = ((idx % galleryPhotos.length) + galleryPhotos.length) % galleryPhotos.length;
+                const item = galleryPhotos[currentSlide];
+                if (imgEl) {
+                    imgEl.src = item.url;
+                    imgEl.alt = item.caption;
+                }
+                if (capEl) capEl.textContent = item.caption;
+                if (cntEl) cntEl.textContent = `${currentSlide + 1} / ${galleryPhotos.length}`;
+            }
+
+            document.querySelectorAll('[data-photo-index]').forEach(trigger => {
+                trigger.addEventListener('click', () => {
+                    const idx = parseInt(trigger.dataset.photoIndex || '0', 10) || 0;
+                    showSlide(idx);
+                    if (window.bootstrap) {
+                        window.bootstrap.Modal.getOrCreateInstance(lightboxEl).show();
+                    }
+                });
+            });
+
+            document.getElementById('lightboxPrev')?.addEventListener('click', () => showSlide(currentSlide - 1));
+            document.getElementById('lightboxNext')?.addEventListener('click', () => showSlide(currentSlide + 1));
+
+            lightboxEl.addEventListener('keydown', e => {
+                if (e.key === 'ArrowLeft') showSlide(currentSlide - 1);
+                else if (e.key === 'ArrowRight') showSlide(currentSlide + 1);
+            });
+        }
     </script>
 }

@@ -1,6 +1,7 @@
 using System.Text;
 using AirbnbBooking.Models;
 using AirbnbBooking.Services;
+using AirbnbBooking.Validation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -50,7 +51,8 @@ namespace AirbnbBooking.Controllers
             {
                 BookingId = booking.Id,
                 Booking = booking,
-                CardHolderName = _helper.GetCurrentUserFullName()
+                CardHolderName = _helper.GetCurrentUserFullName(),
+                WalletPhoneCountry = CountryPhoneAttribute.CountryFromCurrency(_helper.GetActiveCurrency())
             };
 
             return View(vm);
@@ -63,6 +65,7 @@ namespace AirbnbBooking.Controllers
             var booking = await _db.Bookings
                 .Include(b => b.Property).ThenInclude(p => p.Host)
                 .Include(b => b.Property).ThenInclude(p => p.Photos)
+                .Include(b => b.PromoCode)
                 .Include(b => b.Guest)
                 .FirstOrDefaultAsync(b => b.Id == vm.BookingId);
 
@@ -97,7 +100,8 @@ namespace AirbnbBooking.Controllers
             }
             else if (vm.PaymentMethod == "Touch 'n Go eWallet")
             {
-                methodLabel = $"Touch 'n Go eWallet ({vm.WalletPhone})";
+                string formattedWalletPhone = CountryPhoneAttribute.FormatNormalizedPhone(vm.WalletPhone ?? "", vm.WalletPhoneCountry);
+                methodLabel = $"Touch 'n Go eWallet ({formattedWalletPhone})";
             }
 
             var payment = new Payment

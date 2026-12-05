@@ -1,4 +1,4 @@
-const CACHE_NAME = 'staynest-v2';
+const CACHE_NAME = 'staynest-v3';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -22,12 +22,17 @@ self.addEventListener('fetch', event => {
   event.respondWith(
     fetch(event.request)
       .then(response => {
-        if (response.ok && (url.pathname.startsWith('/css/') || url.pathname.startsWith('/js/') || url.pathname.startsWith('/images/'))) {
+        if (response.ok && (
+          url.pathname.startsWith('/css/') ||
+          url.pathname.startsWith('/js/') ||
+          url.pathname.startsWith('/images/') ||
+          url.pathname.startsWith('/lib/')
+        )) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone)).catch(() => {});
         }
         return response;
       })
-      .catch(() => caches.match(event.request))
+      .catch(() => caches.match(event.request).then(cached => cached || Response.error()))
   );
 });

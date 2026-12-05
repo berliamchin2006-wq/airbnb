@@ -18,7 +18,7 @@
                     </div>
                 }
 
-                <form asp-action="Login" method="post" novalidate>
+                <form asp-action="Login" method="post">
                     @Html.AntiForgeryToken()
                     <input type="hidden" asp-for="ReturnUrl" />
                     <div asp-validation-summary="ModelOnly" class="text-danger small mb-3"></div>
@@ -48,7 +48,7 @@
                             <button type="button" id="refreshCaptchaBtn" class="btn sn-btn-ghost flex-shrink-0" aria-label="Generate a new security check question" title="New Challenge">
                                 <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
                             </button>
-                            <input asp-for="CaptchaAnswer" class="form-control" placeholder="Answer" autocomplete="off" />
+                            <input asp-for="CaptchaAnswer" value="" class="form-control" placeholder="Answer" autocomplete="off" />
                         </div>
                         <span asp-validation-for="CaptchaAnswer" class="text-danger small"></span>
                     </div>

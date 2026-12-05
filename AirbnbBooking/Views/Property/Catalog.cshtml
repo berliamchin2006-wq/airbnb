@@ -15,7 +15,7 @@
     <!-- Editorial Malaysian Architectural Photo Hero -->
     <section class="sn-hero mb-4" aria-label="Search architectural stays">
         <div class="sn-hero-media" aria-hidden="true">
-            <img src="https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1440&h=520&q=78" alt="" width="1440" height="520" fetchpriority="high" decoding="async" />
+            <img src="/images/properties/photo-1600585154340-be6161a56a0c.jpg" alt="" width="1440" height="520" fetchpriority="high" decoding="async" />
         </div>
 
         <div class="mb-3 mb-md-4">
@@ -200,11 +200,11 @@
             leafletPromise = new Promise((resolve, reject) => {
                 const link = document.createElement('link');
                 link.rel = 'stylesheet';
-                link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+                link.href = '/lib/leaflet/leaflet.css';
                 document.head.appendChild(link);
 
                 const script = document.createElement('script');
-                script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+                script.src = '/lib/leaflet/leaflet.js';
                 script.onload = resolve;
                 script.onerror = reject;
                 document.body.appendChild(script);
@@ -223,20 +223,43 @@
             const bounds = [];
 
             pins.forEach(p => {
+                const safePrice = window.escapeHtml ? window.escapeHtml(p.price) : String(p.price ?? '');
                 const icon = L.divIcon({
                     className: 'sn-map-pin',
-                    html: `<div style="background:#111827;color:#fff;padding:4px 9px;border-radius:999px;font-weight:700;font-size:12px;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,.3);border:2px solid #fff">${p.price}</div>`,
+                    html: `<div style="background:#111827;color:#fff;padding:4px 9px;border-radius:999px;font-weight:700;font-size:12px;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,.3);border:2px solid #fff">${safePrice}</div>`,
                     iconSize: [74, 28]
                 });
                 const marker = L.marker([p.lat, p.lng], { icon }).addTo(discoveryMap);
-                marker.bindPopup(`
-                    <div style="width:200px">
-                        <img src="${p.photo}" alt="${p.title}" width="200" height="110" style="width:100%;height:110px;object-fit:cover;border-radius:8px;margin-bottom:6px"/>
-                        <div style="font-weight:700;font-size:13px">${p.title}</div>
-                        <div style="color:#525866;font-size:12px">${p.city} · ${p.price}/night</div>
-                        <a href="${p.url}" style="display:inline-block;margin-top:6px;color:#c81942;font-weight:700;font-size:12px">View Stay</a>
-                    </div>
-                `);
+
+                const popup = document.createElement('div');
+                popup.style.width = '200px';
+
+                const img = document.createElement('img');
+                const safePhoto = (typeof p.photo === 'string' && (p.photo.startsWith('/') || p.photo.startsWith('https://')))
+                    ? p.photo
+                    : '/images/placeholder-property.svg';
+                img.src = safePhoto;
+                img.alt = String(p.title ?? '');
+                img.width = 200;
+                img.height = 110;
+                img.style.cssText = 'width:100%;height:110px;object-fit:cover;border-radius:8px;margin-bottom:6px';
+
+                const titleDiv = document.createElement('div');
+                titleDiv.style.cssText = 'font-weight:700;font-size:13px';
+                titleDiv.textContent = String(p.title ?? '');
+
+                const metaDiv = document.createElement('div');
+                metaDiv.style.cssText = 'color:#525866;font-size:12px';
+                metaDiv.textContent = `${String(p.city ?? '')} · ${String(p.price ?? '')}/night`;
+
+                const link = document.createElement('a');
+                const safeUrl = (typeof p.url === 'string' && p.url.startsWith('/')) ? p.url : `/Property/Details/${parseInt(p.id, 10) || 0}`;
+                link.setAttribute('href', safeUrl);
+                link.style.cssText = 'display:inline-block;margin-top:6px;color:#c81942;font-weight:700;font-size:12px';
+                link.textContent = 'View Stay';
+
+                popup.append(img, titleDiv, metaDiv, link);
+                marker.bindPopup(popup);
                 mapMarkers.push(marker);
                 bounds.push([p.lat, p.lng]);
             });
@@ -290,10 +313,14 @@
                     coInput.value = minOut;
                 }
             }
-            runAjaxSearch(true);
+            document.getElementById('searchValidationMsg')?.classList.add('d-none');
         });
-        coInput?.addEventListener('change', () => runAjaxSearch(true));
-        guestsInput?.addEventListener('change', () => runAjaxSearch(true));
+        coInput?.addEventListener('change', () => {
+            document.getElementById('searchValidationMsg')?.classList.add('d-none');
+        });
+        guestsInput?.addEventListener('change', () => {
+            document.getElementById('searchValidationMsg')?.classList.add('d-none');
+        });
 
         function validateSearchInputs() {
             const msgEl = document.getElementById('searchValidationMsg');
@@ -354,8 +381,8 @@
             if (q) chips.push({ label: `"${q}"`, clear: () => { document.getElementById('searchQuery').value = ''; } });
             if (ci && co) chips.push({ label: `${ci} to ${co}`, clear: () => { ciInput.value = ''; coInput.value = ''; } });
             if (g) chips.push({ label: `${g} guests`, clear: () => { guestsInput.value = ''; } });
-            if (city) chips.push({ label: city, clear: () => { document.getElementById('filterCity').value = ''; } });
-            if (type) chips.push({ label: type, clear: () => { document.getElementById('filterType').value = ''; } });
+            if (city) chips.push({ label: city, clear: () => { const el = document.getElementById('filterCity'); el.value = ''; window.syncRoundedSelect?.(el); } });
+            if (type) chips.push({ label: type, clear: () => { const el = document.getElementById('filterType'); el.value = ''; window.syncRoundedSelect?.(el); } });
             if (minP || maxP) chips.push({
                 label: `${activeCurrencySymbol}${minP || '0'}–${maxP ? activeCurrencySymbol + maxP : 'Any'}`,
                 clear: () => { minPriceInput.value = ''; maxPriceInput.value = ''; }
@@ -371,13 +398,18 @@
             document.getElementById('drawerAmenityCount').textContent = checkedAmenities.length;
 
             const chipsWrap = document.getElementById('activeFilterChips');
-            chipsWrap.innerHTML = '';
+            chipsWrap.replaceChildren();
             chips.forEach(c => {
                 const span = document.createElement('span');
                 span.className = 'sn-filter-chip';
-                span.innerHTML = `<span></span><button type="button" aria-label="Remove filter ${c.label}">&times;</button>`;
-                span.firstElementChild.textContent = c.label;
-                span.lastElementChild.addEventListener('click', () => { c.clear(); runAjaxSearch(true); });
+                const labelEl = document.createElement('span');
+                labelEl.textContent = c.label;
+                const rmBtn = document.createElement('button');
+                rmBtn.type = 'button';
+                rmBtn.setAttribute('aria-label', `Remove filter ${c.label}`);
+                rmBtn.textContent = '\u00D7';
+                rmBtn.addEventListener('click', () => { c.clear(); runAjaxSearch(true); });
+                span.append(labelEl, rmBtn);
                 chipsWrap.appendChild(span);
             });
 
@@ -392,8 +424,7 @@
             });
         });
 
-        // 4. AJAX Search Engine + Clean URL Sync
-        let debounceTimer = null;
+        // 4. AJAX Search Engine + Clean URL Sync (Hero inputs update ONLY on Search submit / Enter)
         async function runAjaxSearch(resetPage = true) {
             if (!validateSearchInputs()) return;
             syncFilterChipsAndBadges();
@@ -439,11 +470,17 @@
             ciInput.value = '';
             coInput.value = '';
             guestsInput.value = '';
-            document.getElementById('filterCity').value = '';
-            document.getElementById('filterType').value = '';
+            const cityEl = document.getElementById('filterCity');
+            const typeEl = document.getElementById('filterType');
+            const sortEl = document.getElementById('filterSortBy');
+            cityEl.value = '';
+            typeEl.value = '';
             minPriceInput.value = '';
             maxPriceInput.value = '';
-            document.getElementById('filterSortBy').value = 'featured';
+            sortEl.value = 'featured';
+            window.syncRoundedSelect?.(cityEl);
+            window.syncRoundedSelect?.(typeEl);
+            window.syncRoundedSelect?.(sortEl);
             document.querySelectorAll('.amenity-cb').forEach(c => c.checked = false);
             document.getElementById('searchValidationMsg')?.classList.add('d-none');
             document.getElementById('priceValidationMsg')?.classList.add('d-none');
@@ -454,14 +491,9 @@
             e.preventDefault();
             runAjaxSearch(true);
         });
-        document.getElementById('searchQuery')?.addEventListener('input', () => {
-            clearTimeout(debounceTimer);
-            debounceTimer = setTimeout(() => runAjaxSearch(true), 260);
-        });
         document.getElementById('searchQuery')?.addEventListener('keydown', e => {
             if (e.key === 'Escape' && e.target.value) {
                 e.target.value = '';
-                runAjaxSearch(true);
             }
         });
         document.getElementById('filterSortBy')?.addEventListener('change', () => runAjaxSearch(true));

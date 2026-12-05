@@ -30,6 +30,7 @@
                         <option value="@t">@t</option>
                     }
                 </select>
+                <span asp-validation-for="PropertyType" class="text-danger small"></span>
             </div>
             <div class="col-12">
                 <label asp-for="Description" class="form-label small fw-semibold"></label>
@@ -63,10 +64,12 @@
             <div class="col-md-6">
                 <label asp-for="Latitude" class="form-label small fw-semibold"></label>
                 <input asp-for="Latitude" id="latInput" class="form-control form-control-sm" />
+                <span asp-validation-for="Latitude" class="text-danger small"></span>
             </div>
             <div class="col-md-6">
                 <label asp-for="Longitude" class="form-label small fw-semibold"></label>
                 <input asp-for="Longitude" id="lngInput" class="form-control form-control-sm" />
+                <span asp-validation-for="Longitude" class="text-danger small"></span>
             </div>
         </div>
         <div id="pickerMap" class="mb-4" style="height:260px;border-radius:12px;"></div>
@@ -76,18 +79,22 @@
             <div class="col-6 col-md-3">
                 <label asp-for="MaxGuests" class="form-label small fw-semibold"></label>
                 <input asp-for="MaxGuests" class="form-control" />
+                <span asp-validation-for="MaxGuests" class="text-danger small"></span>
             </div>
             <div class="col-6 col-md-3">
                 <label asp-for="Bedrooms" class="form-label small fw-semibold"></label>
                 <input asp-for="Bedrooms" class="form-control" />
+                <span asp-validation-for="Bedrooms" class="text-danger small"></span>
             </div>
             <div class="col-6 col-md-3">
                 <label asp-for="Beds" class="form-label small fw-semibold"></label>
                 <input asp-for="Beds" class="form-control" />
+                <span asp-validation-for="Beds" class="text-danger small"></span>
             </div>
             <div class="col-6 col-md-3">
                 <label asp-for="Bathrooms" class="form-label small fw-semibold"></label>
                 <input asp-for="Bathrooms" class="form-control" />
+                <span asp-validation-for="Bathrooms" class="text-danger small"></span>
             </div>
             <div class="col-md-3">
                 <label asp-for="BaseNightlyRate" class="form-label small fw-semibold"></label>
@@ -97,10 +104,12 @@
             <div class="col-md-3">
                 <label asp-for="CustomWeekendRate" class="form-label small fw-semibold"></label>
                 <input asp-for="CustomWeekendRate" class="form-control" />
+                <span asp-validation-for="CustomWeekendRate" class="text-danger small"></span>
             </div>
             <div class="col-md-3">
                 <label asp-for="CleaningFee" class="form-label small fw-semibold"></label>
                 <input asp-for="CleaningFee" class="form-control" />
+                <span asp-validation-for="CleaningFee" class="text-danger small"></span>
             </div>
             <div class="col-md-3">
                 <label asp-for="CancellationPolicy" class="form-label small fw-semibold"></label>
@@ -109,10 +118,12 @@
                     <option value="Moderate">Moderate (100% ≥5d)</option>
                     <option value="Strict">Strict (50% ≥7d)</option>
                 </select>
+                <span asp-validation-for="CancellationPolicy" class="text-danger small"></span>
             </div>
             <div class="col-12">
                 <label asp-for="HouseRules" class="form-label small fw-semibold"></label>
                 <textarea asp-for="HouseRules" rows="2" class="form-control"></textarea>
+                <span asp-validation-for="HouseRules" class="text-danger small"></span>
             </div>
         </div>
 
@@ -120,9 +131,10 @@
         <div class="row g-2 mb-4">
             @foreach (var am in Model.AllAmenities)
             {
+                bool isChecked = Model.SelectedAmenityIds.Contains(am.Id);
                 <div class="col-6 col-md-4 col-lg-3">
                     <label class="sn-soft-box p-2 px-3 d-flex align-items-center gap-2 small mb-0" style="cursor:pointer">
-                        <input type="checkbox" class="form-check-input mt-0" name="SelectedAmenityIds" value="@am.Id" />
+                        <input type="checkbox" class="form-check-input mt-0" name="SelectedAmenityIds" value="@am.Id" checked="@isChecked" />
                         <i class="bi @am.IconClass text-danger"></i>
                         <span>@am.Name</span>
                     </label>
@@ -132,29 +144,37 @@
 
         <h5 class="fw-bold mb-3">5. Multi-Photo Gallery (Drag &amp; Drop + Primary Selection)</h5>
         <input type="hidden" asp-for="PrimaryPhotoIndex" id="primaryIdxInput" value="0" />
-        <div id="dropZone" class="sn-dropzone mb-3">
+        <div id="dropZone" class="sn-dropzone mb-2">
             <i class="bi bi-cloud-arrow-up display-6 text-danger"></i>
             <div class="fw-semibold mt-1">Drag &amp; drop multiple property photos here or click to browse</div>
             <div class="small text-muted">JPG, PNG, WEBP up to 8 MB each. Click any preview below to mark it as Primary Cover.</div>
-            <input asp-for="Photos" id="photoInput" type="file" multiple accept="image/*" class="d-none" />
+            <input asp-for="Photos" id="photoInput" type="file" multiple accept="image/jpeg,image/png,image/webp" class="d-none" />
         </div>
+        <span asp-validation-for="Photos" class="text-danger small d-block mb-3"></span>
         <div id="photoPreviewGrid" class="row g-2 mb-4"></div>
 
-        <div class="form-check mb-4">
-            <input asp-for="IsActive" class="form-check-input" />
-            <label asp-for="IsActive" class="form-check-label small fw-semibold">Publish listing immediately</label>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 border-top">
+            <p class="small text-muted mb-0">
+                Publish immediately to make this stay bookable, or save as a draft to finish later.
+            </p>
+            <div class="d-flex flex-wrap flex-row-reverse gap-2">
+                <button type="submit" name="publishAction" value="publish" class="btn sn-btn-primary px-4 py-2">
+                    <i class="bi bi-rocket-takeoff me-1" aria-hidden="true"></i>Publish Listing
+                </button>
+                <button type="submit" name="publishAction" value="draft" class="btn sn-btn-ghost px-4 py-2">
+                    <i class="bi bi-file-earmark-text me-1" aria-hidden="true"></i>Save as Draft
+                </button>
+            </div>
         </div>
-
-        <button type="submit" class="btn sn-btn-primary px-4 py-2">Create Listing &amp; Configure Seasonal Rates →</button>
     </form>
 </div>
 
 @section Styles {
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="~/lib/leaflet/leaflet.css" />
 }
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="~/lib/leaflet/leaflet.js"></script>
     <script>
         const pMap = L.map('pickerMap').setView([@Model.Latitude, @Model.Longitude], 12);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OSM' }).addTo(pMap);
@@ -177,20 +197,34 @@
         dz.addEventListener('drop', e => {
             e.preventDefault(); dz.classList.remove('dragover');
             input.files = e.dataTransfer.files;
-            renderPreviews();
+            input.dispatchEvent(new Event('change', { bubbles: true }));
         });
         input.addEventListener('change', renderPreviews);
 
         function renderPreviews() {
-            grid.innerHTML = '';
+            grid.replaceChildren();
             Array.from(input.files).forEach((file, idx) => {
                 const col = document.createElement('div');
                 col.className = 'col-4 col-md-3';
-                col.innerHTML = `
-                    <div class="sn-card p-1 position-relative preview-tile" data-idx="${idx}" style="cursor:pointer;${idx === 0 ? 'border:2px solid #ff385c' : ''}">
-                        <img src="${URL.createObjectURL(file)}" class="w-100 rounded" style="height:100px;object-fit:cover"/>
-                        <span class="badge ${idx === 0 ? 'bg-danger' : 'bg-dark'} position-absolute top-0 start-0 m-2 small primary-badge">${idx === 0 ? 'Primary' : 'Photo ' + (idx + 1)}</span>
-                    </div>`;
+
+                const tile = document.createElement('div');
+                tile.className = 'sn-card p-1 position-relative preview-tile';
+                tile.dataset.idx = String(idx);
+                tile.style.cursor = 'pointer';
+                if (idx === 0) tile.style.border = '2px solid #ff385c';
+
+                const img = document.createElement('img');
+                img.src = URL.createObjectURL(file);
+                img.alt = file.name;
+                img.className = 'w-100 rounded';
+                img.style.cssText = 'height:100px;object-fit:cover';
+
+                const badge = document.createElement('span');
+                badge.className = `badge ${idx === 0 ? 'bg-danger' : 'bg-dark'} position-absolute top-0 start-0 m-2 small primary-badge`;
+                badge.textContent = idx === 0 ? 'Primary' : `Photo ${idx + 1}`;
+
+                tile.append(img, badge);
+                col.appendChild(tile);
                 grid.appendChild(col);
             });
         }

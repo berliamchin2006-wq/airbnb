@@ -9,20 +9,31 @@
                 <h1 class="h2 fw-bold mb-1">Join StayNest</h1>
                 <p class="text-muted small mb-4">Book curated Malaysian stays as a Guest or list properties as a Host.</p>
 
-                <form asp-action="Register" method="post" novalidate>
+                <form asp-action="Register" method="post">
                     @Html.AntiForgeryToken()
                     <div asp-validation-summary="ModelOnly" class="text-danger small mb-3"></div>
 
                     <div class="row g-3">
-                        <div class="col-md-6">
+                        <div class="col-12">
                             <label asp-for="FullName" class="form-label small fw-semibold"></label>
                             <input asp-for="FullName" class="form-control" placeholder="e.g. Aiman Hakim" />
                             <span asp-validation-for="FullName" class="text-danger small"></span>
                         </div>
-                        <div class="col-md-6">
+                        <div class="col-12">
                             <label asp-for="PhoneNumber" class="form-label small fw-semibold"></label>
-                            <input asp-for="PhoneNumber" class="form-control" placeholder="012-3456789" />
-                            <span asp-validation-for="PhoneNumber" class="text-danger small"></span>
+                            <div class="sn-phone-row">
+                                <div class="sn-phone-country-wrap">
+                                    <select asp-for="PhoneCountry" class="form-select" data-phone-country-select aria-label="Phone region format">
+                                        <option value="MY">MY (+60)</option>
+                                        <option value="SG">SG (+65)</option>
+                                        <option value="US">US (+1)</option>
+                                    </select>
+                                </div>
+                                <input asp-for="PhoneNumber" class="form-control" inputmode="tel" autocomplete="tel" placeholder="012-3456789 or +60 12-345 6789" data-phone-hint-target="regPhoneHint" />
+                            </div>
+                            <div id="regPhoneHint" class="form-text small">Malaysia (+60): e.g. 012-3456789, 011-22334455, or +60 12-345 6789</div>
+                            <span asp-validation-for="PhoneCountry" class="text-danger small d-block"></span>
+                            <span asp-validation-for="PhoneNumber" class="text-danger small d-block"></span>
                         </div>
                         <div class="col-md-8">
                             <label asp-for="Email" class="form-label small fw-semibold"></label>
@@ -53,7 +64,7 @@
                             <div class="d-flex align-items-center gap-2">
                                 <div class="sn-soft-box px-3 py-2 fw-bold font-monospace flex-shrink-0" id="regCaptchaText">@ViewBag.CaptchaQuestion</div>
                                 <button type="button" id="regRefreshCaptcha" class="btn btn-sm sn-btn-ghost" aria-label="Generate a new security check question" title="New Challenge"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i></button>
-                                <input asp-for="CaptchaAnswer" class="form-control" placeholder="Solve challenge" autocomplete="off" />
+                                <input asp-for="CaptchaAnswer" value="" class="form-control" placeholder="Solve challenge" autocomplete="off" />
                             </div>
                             <span asp-validation-for="CaptchaAnswer" class="text-danger small"></span>
                         </div>
