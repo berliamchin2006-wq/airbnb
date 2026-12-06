@@ -59,7 +59,7 @@
     <div class="row g-4 mb-4">
         <div class="col-lg-8">
             <div class="sn-card p-4 h-100">
-                <h2 class="h5 fw-bold mb-3">Monthly Earnings &amp; Booking Volume (<span id="chartRangeLbl">Last @Model.RangeDays Days</span>)</h2>
+                <h2 class="h5 fw-bold mb-3">Earnings &amp; Booking Volume (<span id="chartRangeLbl">@(Model.RangeDays == 365 ? "Last 12 Months" : $"Last {Model.RangeDays} Days")</span>)</h2>
                 <canvas id="hostEarningsChart" height="115"></canvas>
             </div>
         </div>
@@ -105,6 +105,8 @@
     <script>
         const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
         const lineInk = isDark ? '#e5e7eb' : '#111827';
+        let activeCurrencyCode = @Html.Raw(JsonSerializer.Serialize(Model.ActiveCurrency));
+        let activeCurrencySymbol = @Html.Raw(JsonSerializer.Serialize(Model.CurrencySymbol));
 
         const earnChart = new Chart(document.getElementById('hostEarningsChart'), {
             type: 'bar',
@@ -112,7 +114,7 @@
                 labels: @Html.Raw(JsonSerializer.Serialize(Model.ChartLabels)),
                 datasets: [
                     {
-                        label: 'Net Earnings (MYR)',
+                        label: `Net Earnings (${activeCurrencyCode})`,
                         data: @Html.Raw(JsonSerializer.Serialize(Model.MonthlyEarnings)),
                         backgroundColor: 'rgba(200, 25, 66, 0.85)',
                         borderRadius: 8
@@ -130,7 +132,12 @@
             options: {
                 responsive: true,
                 scales: {
-                    y: { beginAtZero: true },
+                    y: {
+                        beginAtZero: true,
+                        ticks: {
+                            callback: val => `${activeCurrencySymbol} ${Number(val).toLocaleString()}`
+                        }
+                    },
                     y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, ticks: { stepSize: 1 } }
                 }
             }
@@ -163,7 +170,11 @@
                 document.getElementById('kpiBookings').textContent = data.totalBookings;
                 document.getElementById('chartRangeLbl').textContent = data.rangeLabel;
 
+                if (data.currencyCode) activeCurrencyCode = data.currencyCode;
+                if (data.currencySymbol) activeCurrencySymbol = data.currencySymbol;
+
                 earnChart.data.labels = data.labels;
+                earnChart.data.datasets[0].label = `Net Earnings (${activeCurrencyCode})`;
                 earnChart.data.datasets[0].data = data.earnings;
                 earnChart.data.datasets[1].data = data.bookings;
                 earnChart.update();

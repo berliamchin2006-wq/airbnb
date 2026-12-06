@@ -30,7 +30,16 @@ namespace AirbnbBooking.Controllers
         [HttpGet]
         public async Task<IActionResult> Catalog(PropertySearchViewModel filter)
         {
-            await _helper.SyncReviewVisibilityAndAggregateAsync(_db);
+            var now = DateTime.Now;
+            bool hasPendingToPublish = await _db.Reviews.AnyAsync(r =>
+                !r.IsPublished &&
+                ((r.GuestSubmittedAt != null && r.HostSubmittedAt != null) ||
+                 (r.GuestSubmittedAt != null && r.PublishDeadline <= now)));
+            if (hasPendingToPublish)
+            {
+                await _helper.SyncReviewVisibilityAndAggregateAsync(_db);
+            }
+
             var vm = await ExecuteSearchAsync(filter);
             return View(vm);
         }
@@ -111,6 +120,7 @@ namespace AirbnbBooking.Controllers
             // Real-time availability check: exclude properties with overlapping active bookings
             if (filter.CheckIn.HasValue && filter.CheckOut.HasValue && filter.CheckOut.Value.Date > filter.CheckIn.Value.Date)
             {
+                await _helper.ExpireStalePendingBookingsAsync(_db);
                 var reqStart = filter.CheckIn.Value.Date;
                 var reqEnd = filter.CheckOut.Value.Date;
 
@@ -183,7 +193,22 @@ namespace AirbnbBooking.Controllers
                 .ToListAsync();
 
             var uid = _helper.GetCurrentUserId();
-            bool isWishlisted = uid.HasValue && await _db.Wishlists.AnyAsync(w => w.GuestId == uid.Value && w.PropertyId == id);
+            string? savedFolder = null;
+            List<string> wishlistFolders = [];
+            if (uid.HasValue)
+            {
+                var userWishlists = await _db.Wishlists.AsNoTracking()
+                    .Where(w => w.GuestId == uid.Value)
+                    .Select(w => new { w.PropertyId, w.FolderName })
+                    .ToListAsync();
+                savedFolder = userWishlists.FirstOrDefault(w => w.PropertyId == id)?.FolderName;
+                wishlistFolders = userWishlists
+                    .Select(w => w.FolderName)
+                    .Where(f => !string.IsNullOrWhiteSpace(f))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(f => f)
+                    .ToList();
+            }
 
             var defaultIn = checkIn.HasValue && checkIn.Value.Date >= DateTime.Today ? checkIn.Value.Date : DateTime.Today.AddDays(3);
             var defaultOut = checkOut.HasValue && checkOut.Value.Date > defaultIn ? checkOut.Value.Date : defaultIn.AddDays(3);
@@ -200,7 +225,9 @@ namespace AirbnbBooking.Controllers
             {
                 Property = prop,
                 PublishedReviews = reviews,
-                IsWishlisted = isWishlisted,
+                IsWishlisted = savedFolder != null,
+                SavedWishlistFolder = savedFolder,
+                WishlistFolders = wishlistFolders,
                 AvgCleanliness = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.CleanlinessRating ?? 5), 2) : 0,
                 AvgAccuracy = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.AccuracyRating ?? 5), 2) : 0,
                 AvgCommunication = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.CommunicationRating ?? 5), 2) : 0,
@@ -1023,6 +1050,7 @@ namespace AirbnbBooking.Controllers
             var existing = await _db.Wishlists.FirstOrDefaultAsync(w => w.GuestId == uid && w.PropertyId == propertyId);
             bool saved;
 
+            string? savedFolder = null;
             if (existing != null)
             {
                 _db.Wishlists.Remove(existing);
@@ -1040,10 +1068,11 @@ namespace AirbnbBooking.Controllers
                     AddedAt = DateTime.Now
                 });
                 saved = true;
+                savedFolder = folder;
             }
 
             await _db.SaveChangesAsync();
-            return Json(new { ok = true, saved });
+            return Json(new { ok = true, saved, folderName = savedFolder });
         }
     }
 }

@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using AirbnbBooking.Models;
 using AirbnbBooking.Services;
 using AirbnbBooking.Validation;
@@ -305,7 +306,7 @@ namespace AirbnbBooking.Controllers
             await _db.SaveChangesAsync();
 
             var sessionToken = await _helper.IssueSessionTokenAsync(_db, user.Id, vm.RememberMe);
-            await _helper.SignInAsync(user.Id, user.Email, user.FullName, user.Role, vm.RememberMe, sessionToken?.Id);
+            await _helper.SignInAsync(user.Id, user.Email, user.FullName, user.Role, vm.RememberMe, sessionToken?.Id, user.ProfilePhoto);
 
             // Sync saved theme & currency cookies
             Response.Cookies.Append("StayNest_Theme", user.ThemePreference, new CookieOptions { Expires = DateTimeOffset.UtcNow.AddDays(30) });
@@ -569,10 +570,10 @@ namespace AirbnbBooking.Controllers
             _helper.LogAudit(_db, user.Id, user.Email, "UserIdentity", "ProfileUpdated", "Profile details updated.", "Info", "User", user.Id, saveChanges: false);
             await _db.SaveChangesAsync();
 
-            // Refresh auth cookie full name (preserving SessionId claim & RememberMe persistence) & preference cookies
+            // Refresh auth cookie full name & profile photo (preserving SessionId claim & RememberMe persistence) & preference cookies
             var currentAuth = await HttpContext.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             bool preservePersistent = currentAuth.Properties?.IsPersistent ?? false;
-            await _helper.SignInAsync(user.Id, user.Email, user.FullName, user.Role, preservePersistent);
+            await _helper.SignInAsync(user.Id, user.Email, user.FullName, user.Role, preservePersistent, profilePhoto: user.ProfilePhoto);
             Response.Cookies.Append("StayNest_Theme", user.ThemePreference, new CookieOptions { Expires = DateTimeOffset.UtcNow.AddDays(30) });
             Response.Cookies.Append("StayNest_Currency", user.PreferredCurrency, new CookieOptions { Expires = DateTimeOffset.UtcNow.AddDays(30) });
 
@@ -599,6 +600,68 @@ namespace AirbnbBooking.Controllers
             return PhysicalFile(fullPath, Helper.GetImageContentType(fullPath));
         }
 
+        private const string PendingPasswordChangeSessionKey = "PendingPasswordChange";
+        private const int MaxPasswordChangeOtpAttempts = 5;
+
+        private sealed class PendingPasswordChangeState
+        {
+            public int UserId { get; set; }
+            public string PendingPasswordHash { get; set; } = "";
+            public string OtpHash { get; set; } = "";
+            public string LinkTokenHash { get; set; } = "";
+            public long ExpiresUtcTicks { get; set; }
+            public int FailedAttempts { get; set; }
+        }
+
+        private PendingPasswordChangeState? ReadPendingPasswordChange(int currentUserId)
+        {
+            string? json = HttpContext.Session.GetString(PendingPasswordChangeSessionKey);
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            try
+            {
+                var state = JsonSerializer.Deserialize<PendingPasswordChangeState>(json);
+                if (state == null || state.UserId != currentUserId || state.ExpiresUtcTicks < DateTimeOffset.UtcNow.Ticks)
+                {
+                    HttpContext.Session.Remove(PendingPasswordChangeSessionKey);
+                    return null;
+                }
+                return state;
+            }
+            catch
+            {
+                HttpContext.Session.Remove(PendingPasswordChangeSessionKey);
+                return null;
+            }
+        }
+
+        private void SavePendingPasswordChange(PendingPasswordChangeState state)
+        {
+            HttpContext.Session.SetString(PendingPasswordChangeSessionKey, JsonSerializer.Serialize(state));
+        }
+
+        private async Task CommitVerifiedPasswordChangeAsync(User user, string newPasswordHash)
+        {
+            var currentAuth = await HttpContext.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            bool preservePersistent = currentAuth.Properties?.IsPersistent ?? false;
+
+            user.PasswordHash = newPasswordHash;
+            HttpContext.Session.Remove(PendingPasswordChangeSessionKey);
+
+            // Revoke ALL existing sessions for this user on password change (SEC-03)
+            var activeTokens = await _db.UserSessionTokens
+                .Where(t => t.UserId == user.Id && !t.IsRevoked)
+                .ToListAsync();
+            foreach (var t in activeTokens) t.IsRevoked = true;
+
+            _helper.LogAudit(_db, user.Id, user.Email, "Security", "PasswordChanged",
+                "User verified email OTP and updated password from profile; all previous sessions revoked.", "Warning", "User", user.Id, saveChanges: false);
+            await _db.SaveChangesAsync();
+
+            // Issue a fresh session token and auth cookie for the current device only (preserving RememberMe persistence & avatar)
+            var newSession = await _helper.IssueSessionTokenAsync(_db, user.Id, preservePersistent);
+            await _helper.SignInAsync(user.Id, user.Email, user.FullName, user.Role, preservePersistent, newSession?.Id, user.ProfilePhoto);
+        }
+
         [Authorize]
         [HttpPost]
         [ValidateAntiForgeryToken]
@@ -621,26 +684,181 @@ namespace AirbnbBooking.Controllers
                 return View("Profile", BuildProfileViewModel(user, vm));
             }
 
-            var currentAuth = await HttpContext.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-            bool preservePersistent = currentAuth.Properties?.IsPersistent ?? false;
+            if (_helper.VerifyPassword(user.PasswordHash, vm.NewPassword))
+            {
+                ModelState.AddModelError(nameof(vm.NewPassword), "New password must be different from your current password.");
+                ViewData["ActiveForm"] = "ChangePassword";
+                return View("Profile", BuildProfileViewModel(user, vm));
+            }
 
-            user.PasswordHash = _helper.HashPassword(vm.NewPassword);
+            string otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+            string linkToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
 
-            // Revoke ALL existing sessions for this user on password change (SEC-03)
-            var activeTokens = await _db.UserSessionTokens
-                .Where(t => t.UserId == user.Id && !t.IsRevoked)
-                .ToListAsync();
-            foreach (var t in activeTokens) t.IsRevoked = true;
+            SavePendingPasswordChange(new PendingPasswordChangeState
+            {
+                UserId = user.Id,
+                PendingPasswordHash = _helper.HashPassword(vm.NewPassword),
+                OtpHash = _helper.ComputeSha256(otp),
+                LinkTokenHash = _helper.ComputeSha256(linkToken),
+                ExpiresUtcTicks = DateTimeOffset.UtcNow.AddMinutes(15).UtcTicks,
+                FailedAttempts = 0
+            });
 
-            _helper.LogAudit(_db, user.Id, user.Email, "Security", "PasswordChanged",
-                "User changed password from profile; all previous sessions revoked.", "Warning", "User", user.Id, saveChanges: false);
-            await _db.SaveChangesAsync();
+            string verifyUrl = Url.Action("VerifyPasswordChangeLink", "Account", new { token = linkToken }, Request.Scheme) ?? "";
+            bool sent = await _email.SendPasswordChangeOtpAsync(user.Email, user.FullName, otp, verifyUrl);
 
-            // Issue a fresh session token and auth cookie for the current device only (preserving RememberMe persistence)
-            var newSession = await _helper.IssueSessionTokenAsync(_db, user.Id, preservePersistent);
-            await _helper.SignInAsync(user.Id, user.Email, user.FullName, user.Role, preservePersistent, newSession?.Id);
+            _helper.LogAudit(_db, user.Id, user.Email, "Security", "PasswordChangeOtpRequested",
+                $"Password change OTP verification initiated from profile. Email sent={sent}.", "Info", "User", user.Id);
 
-            TempData["Success"] = "Your password has been updated securely and all other sessions have been signed out.";
+            TempData["Success"] = sent
+                ? $"Verification code sent! Enter the 6-digit OTP emailed to {user.Email} to confirm your new password."
+                : $"Verification code generated (SMTP unavailable in this environment) — Demo OTP: {otp}";
+            TempData["DemoOtp"] = sent ? null : otp;
+
+            return RedirectToAction(nameof(VerifyPasswordChange));
+        }
+
+        [Authorize]
+        [HttpGet]
+        public async Task<IActionResult> VerifyPasswordChange()
+        {
+            int uid = _helper.GetCurrentUserId()!.Value;
+            var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == uid);
+            if (user == null) return RedirectToAction(nameof(Login));
+
+            if (ReadPendingPasswordChange(uid) == null)
+            {
+                TempData["Info"] = "Your password verification code expired or was not found. Please start again from Profile.";
+                return RedirectToAction(nameof(Profile));
+            }
+
+            return View(new VerifyPasswordChangeViewModel { Email = user.Email });
+        }
+
+        [Authorize]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> VerifyPasswordChange(VerifyPasswordChangeViewModel vm)
+        {
+            int uid = _helper.GetCurrentUserId()!.Value;
+            var user = await _db.Users.FindAsync(uid);
+            if (user == null) return RedirectToAction(nameof(Login));
+
+            vm.Email = user.Email;
+            var pending = ReadPendingPasswordChange(uid);
+            if (pending == null)
+            {
+                TempData["Error"] = "Your verification code has expired. Please submit your password change again.";
+                return RedirectToAction(nameof(Profile));
+            }
+
+            if (!ModelState.IsValid)
+            {
+                return View(vm);
+            }
+
+            string submittedHash = _helper.ComputeSha256(vm.Code.Trim());
+            bool matched = CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.UTF8.GetBytes(submittedHash),
+                System.Text.Encoding.UTF8.GetBytes(pending.OtpHash));
+
+            if (!matched)
+            {
+                pending.FailedAttempts++;
+                if (pending.FailedAttempts >= MaxPasswordChangeOtpAttempts)
+                {
+                    HttpContext.Session.Remove(PendingPasswordChangeSessionKey);
+                    _helper.LogAudit(_db, user.Id, user.Email, "Security", "PasswordChangeOtpLocked",
+                        "Exceeded maximum password change OTP attempts; pending password change cancelled.", "Warning", "User", user.Id);
+                    TempData["Error"] = "Too many incorrect verification codes. Please restart the password change from Profile.";
+                    return RedirectToAction(nameof(Profile));
+                }
+
+                SavePendingPasswordChange(pending);
+                int remaining = MaxPasswordChangeOtpAttempts - pending.FailedAttempts;
+                ModelState.AddModelError(nameof(vm.Code), $"Invalid verification code. {remaining} attempt(s) remaining.");
+                return View(vm);
+            }
+
+            await CommitVerifiedPasswordChangeAsync(user, pending.PendingPasswordHash);
+            TempData["Success"] = "Email verified! Your password has been updated securely and all other sessions have been signed out.";
+            return RedirectToAction(nameof(Profile));
+        }
+
+        [Authorize]
+        [HttpGet]
+        public async Task<IActionResult> VerifyPasswordChangeLink(string token)
+        {
+            int uid = _helper.GetCurrentUserId()!.Value;
+            var user = await _db.Users.FindAsync(uid);
+            if (user == null) return RedirectToAction(nameof(Login));
+
+            var pending = ReadPendingPasswordChange(uid);
+            if (pending == null || string.IsNullOrWhiteSpace(token))
+            {
+                TempData["Error"] = "This password confirmation link is invalid or has expired.";
+                return RedirectToAction(nameof(Profile));
+            }
+
+            string submittedHash = _helper.ComputeSha256(token.Trim());
+            bool matched = CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.UTF8.GetBytes(submittedHash),
+                System.Text.Encoding.UTF8.GetBytes(pending.LinkTokenHash));
+
+            if (!matched)
+            {
+                TempData["Error"] = "This password confirmation link is invalid or has expired.";
+                return RedirectToAction(nameof(VerifyPasswordChange));
+            }
+
+            await CommitVerifiedPasswordChangeAsync(user, pending.PendingPasswordHash);
+            TempData["Success"] = "Email verified! Your password has been updated securely and all other sessions have been signed out.";
+            return RedirectToAction(nameof(Profile));
+        }
+
+        [Authorize]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ResendPasswordChangeOtp()
+        {
+            int uid = _helper.GetCurrentUserId()!.Value;
+            var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == uid);
+            if (user == null) return RedirectToAction(nameof(Login));
+
+            var pending = ReadPendingPasswordChange(uid);
+            if (pending == null)
+            {
+                TempData["Info"] = "Your previous password change request expired. Please submit again from Profile.";
+                return RedirectToAction(nameof(Profile));
+            }
+
+            string otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+            string linkToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+
+            pending.OtpHash = _helper.ComputeSha256(otp);
+            pending.LinkTokenHash = _helper.ComputeSha256(linkToken);
+            pending.ExpiresUtcTicks = DateTimeOffset.UtcNow.AddMinutes(15).UtcTicks;
+            pending.FailedAttempts = 0;
+            SavePendingPasswordChange(pending);
+
+            string verifyUrl = Url.Action("VerifyPasswordChangeLink", "Account", new { token = linkToken }, Request.Scheme) ?? "";
+            bool sent = await _email.SendPasswordChangeOtpAsync(user.Email, user.FullName, otp, verifyUrl);
+
+            TempData["Success"] = sent
+                ? $"A fresh 6-digit verification code was emailed to {user.Email}."
+                : $"Fresh code generated (SMTP fallback) — Demo OTP: {otp}";
+            TempData["DemoOtp"] = sent ? null : otp;
+
+            return RedirectToAction(nameof(VerifyPasswordChange));
+        }
+
+        [Authorize]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public IActionResult CancelPasswordChange()
+        {
+            HttpContext.Session.Remove(PendingPasswordChangeSessionKey);
+            TempData["Info"] = "Password update cancelled. Your current password remains unchanged.";
             return RedirectToAction(nameof(Profile));
         }
 

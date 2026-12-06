@@ -179,6 +179,16 @@ namespace AirbnbBooking.Models
         public string ConfirmNewPassword { get; set; } = "";
     }
 
+    public class VerifyPasswordChangeViewModel
+    {
+        public string Email { get; set; } = "";
+
+        [Required(ErrorMessage = "Enter the 6-digit verification code.")]
+        [RegularExpression(@"^\d{6}$", ErrorMessage = "Verification code must be 6 digits.")]
+        [Display(Name = "Verification Code (OTP)")]
+        public string Code { get; set; } = "";
+    }
+
     public class SessionDeviceItem
     {
         public int Id { get; set; }
@@ -365,6 +375,8 @@ namespace AirbnbBooking.Models
         public Property Property { get; set; } = null!;
         public List<Review> PublishedReviews { get; set; } = [];
         public bool IsWishlisted { get; set; }
+        public string? SavedWishlistFolder { get; set; }
+        public List<string> WishlistFolders { get; set; } = [];
         public double AvgCleanliness { get; set; }
         public double AvgAccuracy { get; set; }
         public double AvgCommunication { get; set; }
@@ -574,6 +586,8 @@ namespace AirbnbBooking.Models
         public double AverageHostRating { get; set; }
         public int OpenServiceRequests { get; set; }
         public int RangeDays { get; set; } = 90;
+        public string ActiveCurrency { get; set; } = "MYR";
+        public string CurrencySymbol { get; set; } = "RM";
 
         public List<Booking> UpcomingArrivals { get; set; } = [];
         public List<Booking> UpcomingDepartures { get; set; } = [];
@@ -595,10 +609,13 @@ namespace AirbnbBooking.Models
         public int TotalBookings { get; set; }
         public decimal PlatformGmv { get; set; }
         public decimal PlatformCommissionRevenue { get; set; }
+        public decimal TotalPromoSubsidies { get; set; }
         public decimal TotalRefundsProcessed { get; set; }
         public int OpenDisputesCount { get; set; }
         public int FlaggedReviewsCount { get; set; }
         public int RangeDays { get; set; } = 180;
+        public string ActiveCurrency { get; set; } = "MYR";
+        public string CurrencySymbol { get; set; } = "RM";
 
         public List<string> MonthLabels { get; set; } = [];
         public List<decimal> MonthlyGmv { get; set; } = [];

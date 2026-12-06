@@ -28,9 +28,9 @@
             <div class="col-md-2">
                 <select name="severity" class="form-select form-select-sm audit-trigger">
                     <option value="">All Severities</option>
-                    <option value="Info">Info</option>
-                    <option value="Warning">Warning</option>
-                    <option value="Critical">Critical</option>
+                    <option value="Info" selected="@((string?)ViewBag.Severity == "Info")">Info</option>
+                    <option value="Warning" selected="@((string?)ViewBag.Severity == "Warning")">Warning</option>
+                    <option value="Critical" selected="@((string?)ViewBag.Severity == "Critical")">Critical</option>
                 </select>
             </div>
             <div class="col-md-2">

@@ -119,8 +119,12 @@
                                 }
                                 else
                                 {
-                                    <span class="btn btn-outline-secondary btn-sm disabled" title="Check-in opens on scheduled arrival date">
-                                        <i class="bi bi-clock me-1"></i>Opens @b.CheckInDate.ToString("dd MMM")
+                                    <span class="sn-checkin-wait-badge"
+                                          tabindex="0"
+                                          data-bs-toggle="tooltip"
+                                          data-bs-placement="top"
+                                          title="Early check-in is locked until the scheduled arrival date (@b.CheckInDate.ToString("dd MMM yyyy")).">
+                                        <i class="bi bi-clock-history me-1" aria-hidden="true"></i>Check-In Opens @b.CheckInDate.ToString("dd MMM")
                                     </span>
                                 }
                             }

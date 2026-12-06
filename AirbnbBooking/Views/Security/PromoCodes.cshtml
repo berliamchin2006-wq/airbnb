@@ -1,4 +1,5 @@
 @model PromoCodesPageViewModel
+@inject Helper Helper
 @{
     ViewData["Title"] = "Promo Codes";
 }
@@ -25,8 +26,8 @@
                             {
                                 <tr>
                                     <td class="font-monospace fw-bold">@c.Code<div class="small fw-normal text-muted font-sans">@c.Description</div></td>
-                                    <td class="small fw-semibold">@(c.DiscountType == "Percent" ? $"{c.DiscountValue}%" : $"RM {c.DiscountValue:N2}")</td>
-                                    <td class="small">RM @c.MinSpend.ToString("N2")</td>
+                                    <td class="small fw-semibold">@(c.DiscountType == "Percent" ? $"{c.DiscountValue}%" : Helper.FormatMoney(c.DiscountValue))</td>
+                                    <td class="small">@Helper.FormatMoney(c.MinSpend)</td>
                                     <td class="small">@c.CurrentUses / @c.MaxUses</td>
                                     <td class="small">@c.ExpiryDate.ToString("dd MMM yyyy")</td>
                                     <td><span class="sn-status @(c.IsActive ? "sn-status-Verified" : "sn-status-Cancelled")">@(c.IsActive ? "Active" : "Disabled")</span></td>

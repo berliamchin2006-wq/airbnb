@@ -159,6 +159,7 @@ using (var scope = app.Services.CreateScope())
         db.Database.Migrate();
         DbSeeder.Seed(db, helper);
         DbSeeder.EnsureSeededShowroomPhotos(db);
+        DbSeeder.EnsureSeededPublishedReviews(db);
         helper.MigrateLegacyEncryptedBankAccountsAsync(db).GetAwaiter().GetResult();
         helper.SyncReviewVisibilityAndAggregateAsync(db, forceAll: true).GetAwaiter().GetResult();
     }

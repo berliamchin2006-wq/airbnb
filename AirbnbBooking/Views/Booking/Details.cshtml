@@ -71,7 +71,13 @@
                     }
                     @if (Model.Status == "Confirmed")
                     {
-                        <a asp-action="CheckInPass" asp-route-id="@Model.Id" class="btn sn-btn-dark btn-sm"><i class="bi bi-qr-code me-1"></i>QR Check-In Pass</a>
+                        <a asp-action="CheckInPass" asp-route-id="@Model.Id" class="btn sn-btn-dark btn-sm"><i class="bi bi-qr-code me-1" aria-hidden="true"></i>QR Check-In Pass</a>
+                        <form asp-action="SendQrPassEmail" method="post" class="d-inline">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@Model.Id" />
+                            <input type="hidden" name="returnTo" value="details" />
+                            <button type="submit" class="btn sn-btn-ghost btn-sm"><i class="bi bi-envelope-arrow-up me-1" aria-hidden="true"></i>Email QR Pass</button>
+                        </form>
                         @if (canManageStay)
                         {
                             if (isWithinStayWindow)
@@ -79,13 +85,17 @@
                                 <form asp-controller="Stay" asp-action="CheckIn" method="post" class="d-inline">
                                     @Html.AntiForgeryToken()
                                     <input type="hidden" name="bookingId" value="@Model.Id" />
-                                    <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-door-open me-1"></i>Mark Checked In</button>
+                                    <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-door-open me-1" aria-hidden="true"></i>Mark Checked In</button>
                                 </form>
                             }
                             else
                             {
-                                <span class="btn btn-outline-secondary btn-sm disabled" title="Check-in is permitted starting on the scheduled arrival date">
-                                    <i class="bi bi-clock me-1"></i>Check-In Opens @Model.CheckInDate.ToString("dd MMM yyyy")
+                                <span class="sn-checkin-wait-badge"
+                                      tabindex="0"
+                                      data-bs-toggle="tooltip"
+                                      data-bs-placement="top"
+                                      title="Early check-in is locked until the scheduled arrival date (@Model.CheckInDate.ToString("dd MMM yyyy")).">
+                                    <i class="bi bi-clock-history me-1" aria-hidden="true"></i>Check-In Opens @Model.CheckInDate.ToString("dd MMM")
                                 </span>
                             }
                         }

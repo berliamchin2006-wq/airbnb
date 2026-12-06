@@ -579,7 +579,7 @@ namespace AirbnbBooking.Data
                 TotalAmount = 403m,
                 Status = "Pending",
                 QrCheckInToken = "QR-SN-MLK-1006",
-                BookingDate = DateTime.Now.AddHours(-3)
+                BookingDate = DateTime.Now
             };
 
             db.Bookings.AddRange(b1, b2, b3, b4, b5, b6);
@@ -774,6 +774,193 @@ namespace AirbnbBooking.Data
 
             if (addedAny)
             {
+                db.SaveChanges();
+            }
+        }
+
+        /// <summary>
+        /// Idempotently seeds authentic historical completed stays and published mutual reviews for
+        /// p4–p7 so their catalog ratings are backed by real Review rows and survive rating syncs
+        /// (while leaving p3's 14-day double-blind pending demo and p8's "New" status untouched).
+        /// </summary>
+        public static void EnsureSeededPublishedReviews(DB db)
+        {
+            var guestEmails = new[] { "guest1@staynest.my", "guest2@staynest.my", "guest3@staynest.my" };
+            var guests = db.Users
+                .Where(u => guestEmails.Contains(u.Email))
+                .ToDictionary(u => u.Email, u => u, StringComparer.OrdinalIgnoreCase);
+            if (guests.Count == 0) return;
+
+            var fallbackGuest = guests.Values.First();
+
+            var specs = new[]
+            {
+                new
+                {
+                    Title = "Sunway Lagoon Canopy Penthouse Suite",
+                    Ref = "SN-2026-1007",
+                    Qr = "QR-SN-SUNWAY-1007",
+                    Txn = "TXN-SUN-90107",
+                    PayoutRef = "PO-2026-007",
+                    GuestEmail = "guest2@staynest.my",
+                    DaysAgoIn = 52,
+                    Nights = 2,
+                    Clean = 5, Acc = 5, Comm = 5, Loc = 4,
+                    Comment = "Huge penthouse right beside Sunway Pyramid. Kids loved the resort pool and cinema screen!",
+                    HostFeedback = "Jason and family left the penthouse spotless.",
+                    HostReply = "Thanks Jason! Hope to host your family again soon.",
+                    Helpful = 6
+                },
+                new
+                {
+                    Title = "Langkawi Cenang Sunset Beach Villa & Plunge Pool",
+                    Ref = "SN-2026-1008",
+                    Qr = "QR-SN-LGK-1008",
+                    Txn = "TXN-LGK-90108",
+                    PayoutRef = "PO-2026-008",
+                    GuestEmail = "guest3@staynest.my",
+                    DaysAgoIn = 46,
+                    Nights = 2,
+                    Clean = 5, Acc = 5, Comm = 5, Loc = 5,
+                    Comment = "Unforgettable sunset dips in the private plunge pool steps from Pantai Cenang. Worth every sen!",
+                    HostFeedback = "Aisyah was a wonderful and considerate guest.",
+                    HostReply = "Thank you Aisyah! So glad you enjoyed the sunset breezes.",
+                    Helpful = 11
+                },
+                new
+                {
+                    Title = "Melaka Jonker Riverfront Balcony Studio",
+                    Ref = "SN-2026-1009",
+                    Qr = "QR-SN-MLK-1009",
+                    Txn = "TXN-MLK-90109",
+                    PayoutRef = "PO-2026-009",
+                    GuestEmail = "guest1@staynest.my",
+                    DaysAgoIn = 41,
+                    Nights = 2,
+                    Clean = 5, Acc = 4, Comm = 5, Loc = 5,
+                    Comment = "Charming balcony overlooking the Melaka River and just a two-minute stroll to Jonker Street night market.",
+                    HostFeedback = "Nurul checked out right on time and was super polite.",
+                    HostReply = "Thank you Nurul! Always a pleasure hosting you.",
+                    Helpful = 4
+                },
+                new
+                {
+                    Title = "Kota Kinabalu Jesselton Oceanfront Loft",
+                    Ref = "SN-2026-1010",
+                    Qr = "QR-SN-KK-1010",
+                    Txn = "TXN-KK-90110",
+                    PayoutRef = "PO-2026-010",
+                    GuestEmail = "guest2@staynest.my",
+                    DaysAgoIn = 34,
+                    Nights = 2,
+                    Clean = 5, Acc = 5, Comm = 4, Loc = 5,
+                    Comment = "Stunning South China Sea sunset views and effortless walk to Jesselton Point jetty for island hopping.",
+                    HostFeedback = "Great communication and very tidy guest.",
+                    HostReply = "Appreciate the lovely review, Jason!",
+                    Helpful = 7
+                }
+            };
+
+            var targetTitles = specs.Select(s => s.Title).ToList();
+            var props = db.Properties
+                .Include(p => p.Reviews)
+                .Where(p => targetTitles.Contains(p.Title))
+                .ToDictionary(p => p.Title, p => p, StringComparer.OrdinalIgnoreCase);
+
+            var existingRefs = db.Bookings
+                .Where(b => specs.Select(s => s.Ref).Contains(b.BookingReference))
+                .Select(b => b.BookingReference)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var s in specs)
+            {
+                if (!props.TryGetValue(s.Title, out var prop)) continue;
+                if (prop.Reviews.Any() || existingRefs.Contains(s.Ref)) continue;
+
+                var guest = guests.TryGetValue(s.GuestEmail, out var g) ? g : fallbackGuest;
+                var checkIn = DateTime.Today.AddDays(-s.DaysAgoIn);
+                var checkOut = checkIn.AddDays(s.Nights);
+                decimal subtotal = prop.BaseNightlyRate * s.Nights;
+                decimal cleaning = prop.CleaningFee;
+                decimal serviceTax = Math.Round(subtotal * 0.10m, 2);
+                decimal total = subtotal + cleaning + serviceTax;
+                decimal hostGross = subtotal + cleaning;
+                decimal platformFee = Math.Round(hostGross * 0.03m, 2);
+                decimal hostNet = Math.Max(0m, hostGross - platformFee);
+                double overall = Math.Round((s.Clean + s.Acc + s.Comm + s.Loc) / 4.0, 2);
+
+                var booking = new Booking
+                {
+                    BookingReference = s.Ref,
+                    PropertyId = prop.Id,
+                    GuestId = guest.Id,
+                    CheckInDate = checkIn,
+                    CheckOutDate = checkOut,
+                    TotalNights = s.Nights,
+                    GuestCount = Math.Min(2, prop.MaxGuests),
+                    AverageNightlyRate = prop.BaseNightlyRate,
+                    SubtotalAmount = subtotal,
+                    CleaningFee = cleaning,
+                    ServiceTax = serviceTax,
+                    DiscountAmount = 0m,
+                    TotalAmount = total,
+                    Status = "Completed",
+                    QrCheckInToken = s.Qr,
+                    CheckedInAt = checkIn.AddHours(15),
+                    CheckedOutAt = checkOut.AddHours(11),
+                    BookingDate = checkIn.AddDays(-10)
+                };
+
+                db.Bookings.Add(booking);
+                db.SaveChanges();
+
+                db.Payments.Add(new Payment
+                {
+                    BookingId = booking.Id,
+                    PaymentType = "FullPayment",
+                    Amount = total,
+                    PaymentDate = booking.BookingDate,
+                    PaymentMethod = "Credit / Debit Card (•••• 4242)",
+                    CardLast4 = "4242",
+                    TransactionRef = s.Txn,
+                    Status = "Paid"
+                });
+
+                db.HostPayouts.Add(new HostPayout
+                {
+                    HostId = prop.HostId,
+                    BookingId = booking.Id,
+                    GrossAmount = hostGross,
+                    PlatformFee = platformFee,
+                    NetPayoutAmount = hostNet,
+                    Status = "Disbursed",
+                    PayoutReference = s.PayoutRef,
+                    ScheduledDate = checkOut.AddDays(1),
+                    DisbursedAt = checkOut.AddDays(1)
+                });
+
+                db.Reviews.Add(new Review
+                {
+                    BookingId = booking.Id,
+                    PropertyId = prop.Id,
+                    GuestId = guest.Id,
+                    CleanlinessRating = s.Clean,
+                    AccuracyRating = s.Acc,
+                    CommunicationRating = s.Comm,
+                    LocationRating = s.Loc,
+                    OverallRating = overall,
+                    Comment = s.Comment,
+                    GuestSubmittedAt = checkOut.AddDays(1),
+                    HostRatingForGuest = 5,
+                    HostFeedbackForGuest = s.HostFeedback,
+                    HostReply = s.HostReply,
+                    HostSubmittedAt = checkOut.AddDays(2),
+                    IsPublished = true,
+                    PublishDeadline = checkOut.AddDays(14),
+                    HelpfulVotes = s.Helpful,
+                    CreatedAt = checkOut.AddDays(1)
+                });
+
                 db.SaveChanges();
             }
         }

@@ -31,6 +31,8 @@ namespace AirbnbBooking.Controllers
         [HttpGet]
         public async Task<IActionResult> GetBookedDates(int propertyId)
         {
+            await _helper.ExpireStalePendingBookingsAsync(_db, propertyId);
+
             var ranges = await _db.Bookings
                 .Where(b => b.PropertyId == propertyId && b.Status != "Cancelled" && b.CheckOutDate >= DateTime.Today)
                 .Select(b => new
@@ -63,6 +65,8 @@ namespace AirbnbBooking.Controllers
 
             if (prop == null) return Json(new { ok = false, error = "Property not found." });
 
+            await _helper.ExpireStalePendingBookingsAsync(_db, propertyId);
+
             bool conflict = await _db.Bookings.AnyAsync(b =>
                 b.PropertyId == propertyId &&
                 b.Status != "Cancelled" &&
@@ -81,8 +85,14 @@ namespace AirbnbBooking.Controllers
                 if (promo == null) promoNotFound = true;
             }
 
-            var calc = _pricing.CalculateBookingPrice(prop, prop.SeasonalRates, checkIn, checkOut, promo);
             string activeCurrency = _helper.GetActiveCurrency();
+            var calc = _pricing.CalculateBookingPrice(
+                prop,
+                prop.SeasonalRates,
+                checkIn,
+                checkOut,
+                promo,
+                v => _helper.FormatMoney(v, activeCurrency));
             string? promoMsg = promoNotFound ? "Promo code not found." : calc.PromoMessage;
 
             return Json(new
@@ -118,13 +128,30 @@ namespace AirbnbBooking.Controllers
                 .ToListAsync();
 
             var uid = _helper.GetCurrentUserId();
-            bool isWishlisted = uid.HasValue && await _db.Wishlists.AnyAsync(w => w.GuestId == uid.Value && w.PropertyId == prop.Id);
+            string? savedFolder = null;
+            List<string> wishlistFolders = [];
+            if (uid.HasValue)
+            {
+                var userWishlists = await _db.Wishlists.AsNoTracking()
+                    .Where(w => w.GuestId == uid.Value)
+                    .Select(w => new { w.PropertyId, w.FolderName })
+                    .ToListAsync();
+                savedFolder = userWishlists.FirstOrDefault(w => w.PropertyId == prop.Id)?.FolderName;
+                wishlistFolders = userWishlists
+                    .Select(w => w.FolderName)
+                    .Where(f => !string.IsNullOrWhiteSpace(f))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(f => f)
+                    .ToList();
+            }
 
             return new PropertyDetailViewModel
             {
                 Property = prop,
                 PublishedReviews = reviews,
-                IsWishlisted = isWishlisted,
+                IsWishlisted = savedFolder != null,
+                SavedWishlistFolder = savedFolder,
+                WishlistFolders = wishlistFolders,
                 AvgCleanliness = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.CleanlinessRating ?? 5), 2) : 0,
                 AvgAccuracy = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.AccuracyRating ?? 5), 2) : 0,
                 AvgCommunication = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.CommunicationRating ?? 5), 2) : 0,
@@ -177,6 +204,8 @@ namespace AirbnbBooking.Controllers
                 await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
                 try
                 {
+                    await _helper.ExpireStalePendingBookingsAsync(_db, vm.PropertyId);
+
                     bool overlaps = await _db.Bookings.AnyAsync(b =>
                         b.PropertyId == vm.PropertyId &&
                         b.Status != "Cancelled" &&
@@ -197,10 +226,26 @@ namespace AirbnbBooking.Controllers
                         promo = await _db.PromoCodes.FirstOrDefaultAsync(c => c.Code.ToUpper() == code);
                     }
 
-                    var calc = _pricing.CalculateBookingPrice(prop, prop.SeasonalRates, vm.CheckInDate, vm.CheckOutDate, promo);
+                    string activeCurrency = _helper.GetActiveCurrency();
+                    var calc = _pricing.CalculateBookingPrice(
+                        prop,
+                        prop.SeasonalRates,
+                        vm.CheckInDate,
+                        vm.CheckOutDate,
+                        promo,
+                        v => _helper.FormatMoney(v, activeCurrency));
 
-                    string reference = $"SN-{DateTime.Now:yyyy}-{Random.Shared.Next(10000, 99999)}";
-                    string qrToken = $"QR-{reference}-{Guid.NewGuid().ToString("N")[..6].ToUpper()}";
+                    string reference;
+                    do
+                    {
+                        reference = $"SN-{DateTime.Now:yyyy}-{Random.Shared.Next(10000, 99999)}";
+                    } while (await _db.Bookings.AnyAsync(b => b.BookingReference == reference));
+
+                    string qrToken;
+                    do
+                    {
+                        qrToken = $"QR-{reference}-{Guid.NewGuid().ToString("N")[..6].ToUpper()}";
+                    } while (await _db.Bookings.AnyAsync(b => b.QrCheckInToken == qrToken));
 
                     var booking = new Booking
                     {
@@ -347,6 +392,75 @@ namespace AirbnbBooking.Controllers
         }
 
         [Authorize]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> SendQrPassEmail(int id, string? returnTo = null)
+        {
+            var booking = await _db.Bookings
+                .Include(b => b.Property).ThenInclude(p => p.Host)
+                .Include(b => b.Guest)
+                .FirstOrDefaultAsync(b => b.Id == id);
+
+            if (booking == null) return NotFound();
+            int uid = _helper.GetCurrentUserId()!.Value;
+            if (booking.GuestId != uid && booking.Property.HostId != uid && _helper.GetCurrentUserRole() != "Admin")
+                return Forbid();
+
+            string redirectAction = string.Equals(returnTo, "details", StringComparison.OrdinalIgnoreCase)
+                ? nameof(Details)
+                : nameof(CheckInPass);
+
+            if (booking.Status is not ("Confirmed" or "CheckedIn"))
+            {
+                TempData["Error"] = $"QR Check-In Pass can only be emailed for Confirmed or Checked-In stays (current status: {booking.Status}).";
+                return RedirectToAction(redirectAction, new { id });
+            }
+
+            string? passUrl = Url.Action("CheckInPass", "Booking", new { id = booking.Id }, Request.Scheme);
+            string propertyAddress = $"{booking.Property.Address}, {booking.Property.City}, {booking.Property.State}";
+
+            bool sent = await _email.SendQrCheckInPassEmailAsync(
+                booking.Guest.Email,
+                booking.Guest.FullName,
+                booking.BookingReference,
+                booking.Property.Title,
+                propertyAddress,
+                booking.CheckInDate.ToString("dd MMM yyyy"),
+                booking.CheckOutDate.ToString("dd MMM yyyy"),
+                booking.QrCheckInToken,
+                passUrl);
+
+            _helper.LogAudit(_db, uid, _helper.GetCurrentUserEmail(), "Booking", "QrPassEmailed",
+                $"Sent QR Check-In Pass ({booking.BookingReference}) to {booking.Guest.Email}. Delivered={sent}.",
+                "Info", "Booking", booking.Id);
+
+            if (sent)
+                TempData["Success"] = $"Scannable QR Check-In Pass emailed to {booking.Guest.Email} (with PNG attachment).";
+            else
+                TempData["Error"] = "Could not deliver email right now (check SMTP settings or network). You can still download the PNG pass directly.";
+
+            return RedirectToAction(redirectAction, new { id });
+        }
+
+        [Authorize]
+        [HttpGet]
+        public async Task<IActionResult> DownloadQrPng(int id)
+        {
+            var booking = await _db.Bookings
+                .Include(b => b.Property)
+                .FirstOrDefaultAsync(b => b.Id == id);
+
+            if (booking == null) return NotFound();
+            int uid = _helper.GetCurrentUserId()!.Value;
+            if (booking.GuestId != uid && booking.Property.HostId != uid && _helper.GetCurrentUserRole() != "Admin")
+                return Forbid();
+
+            byte[] png = QrCodePngGenerator.GeneratePng(booking.QrCheckInToken, scale: 10, quietZoneModules: 4);
+            string safeRef = new string((booking.BookingReference ?? "PASS").Where(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_').ToArray());
+            return File(png, "image/png", $"StayNest-QR-Pass-{safeRef}.png");
+        }
+
+        [Authorize]
         [HttpGet]
         public async Task<IActionResult> Receipt(int id)
         {
@@ -425,10 +539,11 @@ namespace AirbnbBooking.Controllers
 
             await _db.SaveChangesAsync();
 
+            string refundFormatted = _helper.FormatMoney(refundCalc.RefundAmount);
             _helper.CreateNotification(_db, booking.Property.HostId, "Reservation Cancelled",
                 $"Booking {booking.BookingReference} ({booking.Property.Title}) was cancelled.", "Booking", $"/Booking/Details/{booking.Id}");
             _helper.CreateNotification(_db, booking.GuestId, "Cancellation & Refund Processed",
-                $"{booking.BookingReference}: {refundCalc.Explanation} Refund: RM {refundCalc.RefundAmount:N2}.", "Payment", $"/Booking/Details/{booking.Id}");
+                $"{booking.BookingReference}: {refundCalc.Explanation} Refund: {refundFormatted}.", "Payment", $"/Booking/Details/{booking.Id}");
 
             await _email.SendRefundNotificationAsync(
                 booking.Guest.Email,
@@ -443,7 +558,7 @@ namespace AirbnbBooking.Controllers
                 $"Cancelled {booking.BookingReference}. Policy={refundCalc.PolicyName}, Refund=RM {refundCalc.RefundAmount:N2}.",
                 "Warning", "Booking", booking.Id);
 
-            TempData["Success"] = $"Reservation cancelled. {refundCalc.Explanation} Refund processed: RM {refundCalc.RefundAmount:N2}.";
+            TempData["Success"] = $"Reservation cancelled. {refundCalc.Explanation} Refund processed: {refundFormatted}.";
             return RedirectToAction(nameof(Details), new { id });
         }
     }

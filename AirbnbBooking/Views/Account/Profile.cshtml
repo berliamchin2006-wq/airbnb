@@ -34,11 +34,14 @@
                         <div class="small text-muted mb-2">@Model.Email · @(Model.IsEmailVerified ? "Email Verified ✓" : "Unverified")</div>
                         <div class="d-flex flex-wrap gap-2">
                             <label class="btn btn-sm sn-btn-ghost mb-0">
-                                <i class="bi bi-upload me-1"></i>Upload Photo
+                                <i class="bi bi-upload me-1"></i>Upload &amp; Crop Photo
                                 <input asp-for="ProfilePhotoFile" type="file" accept="image/jpeg,image/png,image/webp" class="d-none" id="filePhotoInput" />
                             </label>
-                            <button type="button" class="btn btn-sm sn-btn-ghost" data-bs-toggle="modal" data-bs-target="#webcamModal">
-                                <i class="bi bi-camera-video me-1"></i>Webcam Capture &amp; Crop
+                            <button type="button" class="btn btn-sm sn-btn-ghost" id="btnOpenCropCurrent">
+                                <i class="bi bi-crop me-1"></i>Reposition Current
+                            </button>
+                            <button type="button" class="btn btn-sm sn-btn-ghost" id="btnOpenWebcam">
+                                <i class="bi bi-camera-video me-1"></i>Webcam Capture
                             </button>
                         </div>
                         <span asp-validation-for="ProfilePhotoFile" class="text-danger small d-block mt-1"></span>
@@ -152,25 +155,56 @@
     </div>
 </div>
 
-<!-- Webcam Capture + Square Crop/Rotate Modal -->
-<div class="modal fade" id="webcamModal" tabindex="-1">
+<!-- Unified Profile Photo Crop, Move, Zoom & Webcam Studio Modal -->
+<div class="modal fade" id="webcamModal" tabindex="-1" aria-labelledby="photoStudioTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content p-3">
-            <div class="modal-header border-0">
-                <h5 class="modal-title fw-bold">Webcam Photo Studio (Crop &amp; Rotate)</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            <div class="modal-header d-flex align-items-center justify-content-between gap-2 border-0 pb-2">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0" id="photoStudioTitle">Profile Photo Studio</h5>
+                    <div class="small text-muted" id="photoStudioSubtitle">Drag to move, slide to zoom, or rotate before applying.</div>
+                </div>
+                <button type="button" class="btn sn-icon-btn sn-lightbox-close ms-auto flex-shrink-0" data-bs-dismiss="modal" aria-label="Close photo studio">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                </button>
             </div>
-            <div class="modal-body text-center">
-                <video id="camVideo" autoplay playsinline class="w-100 rounded mb-2 bg-dark" style="max-height:260px"></video>
-                <canvas id="camCanvas" width="320" height="320" class="d-none rounded-circle border mx-auto mb-2"></canvas>
-                <div class="d-flex justify-content-center gap-2 mt-2">
-                    <button type="button" id="btnStartCam" class="btn btn-sm sn-btn-ghost"><i class="bi bi-camera-video me-1"></i>Start Camera</button>
-                    <button type="button" id="btnSnap" class="btn btn-sm sn-btn-primary"><i class="bi bi-camera me-1"></i>Capture Square</button>
-                    <button type="button" id="btnRotate" class="btn btn-sm sn-btn-ghost"><i class="bi bi-arrow-clockwise me-1"></i>Rotate 90°</button>
+            <div class="modal-body text-center pt-2">
+                <!-- Live Webcam View -->
+                <div id="webcamStageWrap" class="d-none">
+                    <video id="camVideo" autoplay playsinline class="w-100 rounded mb-3 bg-dark" style="max-height:260px"></video>
+                    <div class="d-flex justify-content-center gap-2 mb-2">
+                        <button type="button" id="btnStartCam" class="btn btn-sm sn-btn-ghost"><i class="bi bi-camera-video me-1"></i>Start Camera</button>
+                        <button type="button" id="btnSnap" class="btn btn-sm sn-btn-primary"><i class="bi bi-camera me-1"></i>Capture Snapshot</button>
+                    </div>
+                </div>
+
+                <!-- Interactive Drag / Zoom / Rotate Cropper Stage -->
+                <div id="cropStageWrap" class="d-none">
+                    <div class="sn-crop-stage mx-auto mb-3" id="cropStage">
+                        <canvas id="camCanvas" width="320" height="320" class="sn-crop-canvas"></canvas>
+                        <div class="sn-crop-mask" aria-hidden="true"></div>
+                    </div>
+                    <div class="small text-muted mb-2">
+                        <i class="bi bi-arrows-move me-1" aria-hidden="true"></i>Drag image to reposition · Scroll or slide to zoom
+                    </div>
+                    <div class="d-flex align-items-center gap-2 px-2 mb-3">
+                        <i class="bi bi-zoom-out text-muted" aria-hidden="true"></i>
+                        <input type="range" id="cropZoomRange" class="form-range flex-grow-1" min="1" max="3" step="0.02" value="1" aria-label="Zoom profile photo" />
+                        <i class="bi bi-zoom-in text-muted" aria-hidden="true"></i>
+                        <span id="cropZoomValue" class="small fw-semibold sn-num text-muted" style="min-width:38px">1.0×</span>
+                    </div>
+                    <div class="d-flex justify-content-center flex-wrap gap-2">
+                        <button type="button" id="btnRotate" class="btn btn-sm sn-btn-ghost"><i class="bi bi-arrow-clockwise me-1"></i>Rotate 90°</button>
+                        <button type="button" id="btnResetCrop" class="btn btn-sm sn-btn-ghost"><i class="bi bi-arrow-counterclockwise me-1"></i>Reset</button>
+                        <button type="button" id="btnSwitchToCam" class="btn btn-sm sn-btn-ghost"><i class="bi bi-camera-video me-1"></i>Use Webcam</button>
+                    </div>
                 </div>
             </div>
-            <div class="modal-footer border-0">
-                <button type="button" id="btnUseSnap" class="btn sn-btn-primary" data-bs-dismiss="modal">Apply Photo</button>
+            <div class="modal-footer border-0 pt-2">
+                <button type="button" class="btn btn-sm sn-btn-ghost" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" id="btnUseSnap" class="btn btn-sm sn-btn-primary" disabled>
+                    <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Apply Photo
+                </button>
             </div>
         </div>
     </div>
@@ -180,62 +214,30 @@
     <partial name="_ValidationScriptsPartial" />
     <script>
         let camStream = null;
-        let rotation = 0;
-        let lastSnapshot = null;
+        let cropImage = null;
+        let cropZoom = 1;
+        let cropRotation = 0;
+        let cropOffsetX = 0;
+        let cropOffsetY = 0;
+        let isDragging = false;
+        let dragStartX = 0;
+        let dragStartY = 0;
+        let dragOriginX = 0;
+        let dragOriginY = 0;
 
-        document.getElementById('filePhotoInput')?.addEventListener('change', e => {
-            const f = e.target.files[0];
-            if (f) {
-                document.getElementById('avatarPreview').src = URL.createObjectURL(f);
-                document.getElementById('webcamBase64Input').value = '';
-            }
-        });
+        const CANVAS_SIZE = 320;
+        const modalEl = document.getElementById('webcamModal');
+        const webcamStageWrap = document.getElementById('webcamStageWrap');
+        const cropStageWrap = document.getElementById('cropStageWrap');
+        const camCanvas = document.getElementById('camCanvas');
+        const zoomRange = document.getElementById('cropZoomRange');
+        const zoomValueEl = document.getElementById('cropZoomValue');
+        const applyBtn = document.getElementById('btnUseSnap');
+        const filePhotoInput = document.getElementById('filePhotoInput');
 
-        document.getElementById('btnStartCam')?.addEventListener('click', async () => {
-            stopWebcamStream();
-            try {
-                camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 480, height: 480 } });
-                document.getElementById('camVideo').srcObject = camStream;
-                document.getElementById('camVideo').classList.remove('d-none');
-                document.getElementById('camCanvas').classList.add('d-none');
-            } catch {
-                alert('Webcam access denied or unavailable on this device.');
-            }
-        });
-
-        function renderCropped(imgSource, angle) {
-            const canvas = document.getElementById('camCanvas');
-            const ctx = canvas.getContext('2d');
-            ctx.save();
-            ctx.clearRect(0, 0, 320, 320);
-            ctx.translate(160, 160);
-            ctx.rotate((angle * Math.PI) / 180);
-            const sw = imgSource.videoWidth || imgSource.width;
-            const sh = imgSource.videoHeight || imgSource.height;
-            const side = Math.min(sw, sh);
-            ctx.drawImage(imgSource, (sw - side) / 2, (sh - side) / 2, side, side, -160, -160, 320, 320);
-            ctx.restore();
-            canvas.classList.remove('d-none');
-            document.getElementById('camVideo').classList.add('d-none');
-            lastSnapshot = canvas.toDataURL('image/png');
+        function getPhotoModal() {
+            return modalEl && window.bootstrap ? window.bootstrap.Modal.getOrCreateInstance(modalEl) : null;
         }
-
-        document.getElementById('btnSnap')?.addEventListener('click', () => {
-            const video = document.getElementById('camVideo');
-            if (!video.srcObject) return;
-            rotation = 0;
-            renderCropped(video, 0);
-        });
-
-        document.getElementById('btnRotate')?.addEventListener('click', () => {
-            if (!lastSnapshot) return;
-            const img = new Image();
-            img.onload = () => {
-                rotation = (rotation + 90) % 360;
-                renderCropped(img, 90);
-            };
-            img.src = lastSnapshot;
-        });
 
         function stopWebcamStream() {
             if (camStream) {
@@ -246,14 +248,205 @@
             if (video) video.srcObject = null;
         }
 
-        document.getElementById('btnUseSnap')?.addEventListener('click', () => {
-            if (lastSnapshot) {
-                document.getElementById('avatarPreview').src = lastSnapshot;
-                document.getElementById('webcamBase64Input').value = lastSnapshot;
-            }
+        function showWebcamMode() {
+            webcamStageWrap?.classList.remove('d-none');
+            cropStageWrap?.classList.add('d-none');
+            if (applyBtn) applyBtn.disabled = true;
+        }
+
+        function showCropMode() {
             stopWebcamStream();
+            webcamStageWrap?.classList.add('d-none');
+            cropStageWrap?.classList.remove('d-none');
+            if (applyBtn) applyBtn.disabled = !cropImage;
+        }
+
+        function getRotatedBounds() {
+            if (!cropImage) return { w: CANVAS_SIZE, h: CANVAS_SIZE };
+            const iw = cropImage.naturalWidth || cropImage.width;
+            const ih = cropImage.naturalHeight || cropImage.height;
+            const swap = Math.abs(cropRotation) % 180 === 90;
+            const rw = swap ? ih : iw;
+            const rh = swap ? iw : ih;
+            const baseScale = Math.max(CANVAS_SIZE / rw, CANVAS_SIZE / rh);
+            return {
+                iw, ih,
+                drawW: rw * baseScale * cropZoom,
+                drawH: rh * baseScale * cropZoom,
+                scale: baseScale * cropZoom
+            };
+        }
+
+        function clampOffsets() {
+            const b = getRotatedBounds();
+            const maxX = Math.max(0, (b.drawW - CANVAS_SIZE) / 2);
+            const maxY = Math.max(0, (b.drawH - CANVAS_SIZE) / 2);
+            cropOffsetX = Math.max(-maxX, Math.min(maxX, cropOffsetX));
+            cropOffsetY = Math.max(-maxY, Math.min(maxY, cropOffsetY));
+        }
+
+        function renderCropCanvas() {
+            if (!cropImage || !camCanvas) return;
+            clampOffsets();
+            const ctx = camCanvas.getContext('2d');
+            const b = getRotatedBounds();
+
+            ctx.save();
+            ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+            ctx.fillStyle = '#111827';
+            ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+            ctx.translate(CANVAS_SIZE / 2 + cropOffsetX, CANVAS_SIZE / 2 + cropOffsetY);
+            ctx.rotate((cropRotation * Math.PI) / 180);
+            ctx.drawImage(
+                cropImage,
+                (-b.iw * b.scale) / 2,
+                (-b.ih * b.scale) / 2,
+                b.iw * b.scale,
+                b.ih * b.scale
+            );
+            ctx.restore();
+
+            if (zoomRange) zoomRange.value = cropZoom.toFixed(2);
+            if (zoomValueEl) zoomValueEl.textContent = `${cropZoom.toFixed(1)}×`;
+        }
+
+        function loadSourceIntoCropper(src) {
+            const img = new Image();
+            img.onload = () => {
+                cropImage = img;
+                cropZoom = 1;
+                cropRotation = 0;
+                cropOffsetX = 0;
+                cropOffsetY = 0;
+                showCropMode();
+                renderCropCanvas();
+                getPhotoModal()?.show();
+            };
+            img.onerror = () => {
+                alert('Could not load that image for cropping. Please select a valid JPG, PNG, or WEBP photo.');
+            };
+            img.src = src;
+        }
+
+        // 1. Upload file -> validate and open interactive crop/move studio immediately
+        filePhotoInput?.addEventListener('change', e => {
+            const f = e.target.files?.[0];
+            if (!f) return;
+            const allowedExt = /\.(jpe?g|png|webp)$/i;
+            if (!allowedExt.test(f.name) || f.size === 0 || f.size > 8 * 1024 * 1024) {
+                return; // Let jQuery Validate display the inline field error
+            }
+            const reader = new FileReader();
+            reader.onload = ev => {
+                if (typeof ev.target?.result === 'string') {
+                    loadSourceIntoCropper(ev.target.result);
+                }
+            };
+            reader.readAsDataURL(f);
         });
 
-        document.getElementById('webcamModal')?.addEventListener('hidden.bs.modal', stopWebcamStream);
+        // 2. Reposition currently previewed avatar
+        document.getElementById('btnOpenCropCurrent')?.addEventListener('click', () => {
+            const currentSrc = document.getElementById('avatarPreview')?.getAttribute('src');
+            if (!currentSrc || currentSrc.includes('default-avatar.svg')) {
+                filePhotoInput?.click();
+                return;
+            }
+            loadSourceIntoCropper(currentSrc);
+        });
+
+        // 3. Webcam modal entry
+        document.getElementById('btnOpenWebcam')?.addEventListener('click', () => {
+            showWebcamMode();
+            getPhotoModal()?.show();
+        });
+        document.getElementById('btnSwitchToCam')?.addEventListener('click', () => {
+            showWebcamMode();
+        });
+
+        document.getElementById('btnStartCam')?.addEventListener('click', async () => {
+            stopWebcamStream();
+            try {
+                camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+                const video = document.getElementById('camVideo');
+                video.srcObject = camStream;
+            } catch {
+                alert('Webcam access denied or unavailable on this device.');
+            }
+        });
+
+        document.getElementById('btnSnap')?.addEventListener('click', () => {
+            const video = document.getElementById('camVideo');
+            if (!video || !video.srcObject || !video.videoWidth) return;
+            const temp = document.createElement('canvas');
+            temp.width = video.videoWidth;
+            temp.height = video.videoHeight;
+            temp.getContext('2d').drawImage(video, 0, 0);
+            loadSourceIntoCropper(temp.toDataURL('image/png'));
+        });
+
+        // 4. Interactive drag-to-move (mouse + touch Pointer Events) & wheel zoom
+        camCanvas?.addEventListener('pointerdown', e => {
+            if (!cropImage) return;
+            isDragging = true;
+            dragStartX = e.clientX;
+            dragStartY = e.clientY;
+            dragOriginX = cropOffsetX;
+            dragOriginY = cropOffsetY;
+            camCanvas.setPointerCapture(e.pointerId);
+            camCanvas.classList.add('is-dragging');
+        });
+        camCanvas?.addEventListener('pointermove', e => {
+            if (!isDragging) return;
+            cropOffsetX = dragOriginX + (e.clientX - dragStartX);
+            cropOffsetY = dragOriginY + (e.clientY - dragStartY);
+            renderCropCanvas();
+        });
+        function endDrag() {
+            isDragging = false;
+            camCanvas?.classList.remove('is-dragging');
+        }
+        camCanvas?.addEventListener('pointerup', endDrag);
+        camCanvas?.addEventListener('pointercancel', endDrag);
+
+        camCanvas?.addEventListener('wheel', e => {
+            if (!cropImage) return;
+            e.preventDefault();
+            const delta = e.deltaY < 0 ? 0.1 : -0.1;
+            cropZoom = Math.max(1, Math.min(3, cropZoom + delta));
+            renderCropCanvas();
+        }, { passive: false });
+
+        zoomRange?.addEventListener('input', e => {
+            cropZoom = parseFloat(e.target.value) || 1;
+            renderCropCanvas();
+        });
+
+        document.getElementById('btnRotate')?.addEventListener('click', () => {
+            if (!cropImage) return;
+            cropRotation = (cropRotation + 90) % 360;
+            renderCropCanvas();
+        });
+
+        document.getElementById('btnResetCrop')?.addEventListener('click', () => {
+            if (!cropImage) return;
+            cropZoom = 1;
+            cropRotation = 0;
+            cropOffsetX = 0;
+            cropOffsetY = 0;
+            renderCropCanvas();
+        });
+
+        applyBtn?.addEventListener('click', () => {
+            if (!cropImage || !camCanvas) return;
+            const croppedDataUrl = camCanvas.toDataURL('image/png');
+            document.getElementById('avatarPreview').src = croppedDataUrl;
+            document.getElementById('webcamBase64Input').value = croppedDataUrl;
+            if (filePhotoInput) filePhotoInput.value = '';
+            stopWebcamStream();
+            getPhotoModal()?.hide();
+        });
+
+        modalEl?.addEventListener('hidden.bs.modal', stopWebcamStream);
     </script>
 }

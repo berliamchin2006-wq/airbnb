@@ -34,7 +34,10 @@
         <div class="table-responsive">
             <table class="table align-middle mb-0">
                 <thead class="small text-muted">
-                    <tr><th></th><th>Listing</th><th>Host</th><th>Location</th><th>Base Rate</th><th>Bookings</th><th>Rating</th><th>Status</th><th class="text-end">View</th></tr>
+                    <tr>
+                        <th style="width:36px"><input type="checkbox" class="form-check-input" data-select-all="listingIds" aria-label="Select all listings" title="Select all" /></th>
+                        <th>Listing</th><th>Host</th><th>Location</th><th>Base Rate</th><th>Bookings</th><th>Rating</th><th>Status</th><th class="text-end">View</th>
+                    </tr>
                 </thead>
                 <tbody>
                     @foreach (var p in Model)

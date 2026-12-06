@@ -48,15 +48,21 @@ namespace AirbnbBooking.Controllers
                 totalNetFormatted = _helper.FormatMoney(vm.TotalNetPayouts),
                 pendingFormatted = _helper.FormatMoney(vm.PendingPayoutAmount),
                 totalBookings = vm.TotalBookings,
+                currencyCode = vm.ActiveCurrency,
+                currencySymbol = vm.CurrencySymbol,
                 rangeLabel = rangeDays == 365 ? "Last 12 Months" : $"Last {rangeDays} Days"
             });
         }
 
         private async Task<HostDashboardViewModel> BuildHostDashboardAsync(int rangeDays)
         {
+            await _helper.ExpireStalePendingBookingsAsync(_db);
+
             int uid = _helper.GetCurrentUserId()!.Value;
             bool isAdmin = _helper.GetCurrentUserRole() == "Admin";
             var cutoff = DateTime.Today.AddDays(-rangeDays);
+            string activeCurrency = _helper.GetActiveCurrency();
+            var (_, currencySymbol) = _helper.ConvertCurrency(0m, activeCurrency);
 
             var props = await _db.Properties
                 .Where(p => isAdmin || p.HostId == uid)
@@ -71,34 +77,71 @@ namespace AirbnbBooking.Controllers
                 .ToListAsync();
 
             var rangeBookings = bookings.Where(b => b.BookingDate >= cutoff).ToList();
-            var validRangeBookings = rangeBookings.Where(b => b.Status != "Cancelled").ToList();
+            var paidRangeBookings = rangeBookings
+                .Where(b => b.Status is "Confirmed" or "CheckedIn" or "Completed")
+                .ToList();
 
-            // Occupancy rate over selected range
-            int bookedNights = validRangeBookings.Sum(b => b.TotalNights);
-            int availableRoomNights = Math.Max(1, props.Count(p => p.IsActive) * Math.Min(rangeDays, 90));
+            // Occupancy rate strictly over paid stays across the full selected rangeDays
+            int bookedNights = paidRangeBookings.Sum(b => b.TotalNights);
+            int availableRoomNights = Math.Max(1, props.Count(p => p.IsActive) * rangeDays);
             double occupancy = Math.Min(100.0, Math.Round((double)bookedNights / availableRoomNights * 100.0, 1));
 
             var payouts = await _db.HostPayouts
+                .Include(p => p.Booking)
                 .Where(p => (isAdmin || p.HostId == uid) && p.Status != "Reversed")
                 .ToListAsync();
+            var rangePayouts = payouts
+                .Where(p => p.Booking != null && p.Booking.BookingDate >= cutoff)
+                .ToList();
 
             int openRequests = await _db.ServiceRequests
                 .CountAsync(sr => propIds.Contains(sr.Booking.PropertyId) && sr.Status != "Resolved");
 
-            // Monthly breakdown (last 6 months)
+            // Dynamic chart buckets scaled by rangeDays (30d=4 wks, 90d=3 mos, 180d=6 mos, 365d=12 mos)
             var labels = new List<string>();
             var earnings = new List<decimal>();
             var counts = new List<int>();
 
-            for (int i = 5; i >= 0; i--)
+            if (rangeDays == 30)
             {
-                var mStart = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(-i);
-                var mEnd = mStart.AddMonths(1);
-                labels.Add(mStart.ToString("MMM yyyy"));
+                for (int w = 3; w >= 0; w--)
+                {
+                    var wEnd = w == 0 ? DateTime.Today.AddDays(1) : DateTime.Today.AddDays(-w * 7 + 1);
+                    var wStart = w == 3 ? DateTime.Today.AddDays(-29) : DateTime.Today.AddDays(-(w + 1) * 7 + 1);
+                    labels.Add($"{wStart:dd MMM} – {wEnd.AddDays(-1):dd MMM}");
 
-                var mBookings = bookings.Where(b => b.Status != "Cancelled" && b.BookingDate >= mStart && b.BookingDate < mEnd).ToList();
-                counts.Add(mBookings.Count);
-                earnings.Add(mBookings.Sum(b => b.HostPayout?.NetPayoutAmount ?? (b.SubtotalAmount + b.CleaningFee)));
+                    var wBookings = bookings
+                        .Where(b => b.Status is "Confirmed" or "CheckedIn" or "Completed" &&
+                                    b.BookingDate >= wStart && b.BookingDate < wEnd)
+                        .ToList();
+                    counts.Add(wBookings.Count);
+                    decimal myrSum = wBookings.Sum(b => b.HostPayout?.NetPayoutAmount ?? (b.SubtotalAmount + b.CleaningFee));
+                    earnings.Add(_helper.ConvertCurrency(myrSum, activeCurrency).convertedAmount);
+                }
+            }
+            else
+            {
+                int monthBuckets = rangeDays switch
+                {
+                    90 => 3,
+                    180 => 6,
+                    _ => 12
+                };
+
+                for (int i = monthBuckets - 1; i >= 0; i--)
+                {
+                    var mStart = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(-i);
+                    var mEnd = mStart.AddMonths(1);
+                    labels.Add(mStart.ToString("MMM yyyy"));
+
+                    var mBookings = bookings
+                        .Where(b => b.Status is "Confirmed" or "CheckedIn" or "Completed" &&
+                                    b.BookingDate >= mStart && b.BookingDate < mEnd)
+                        .ToList();
+                    counts.Add(mBookings.Count);
+                    decimal myrSum = mBookings.Sum(b => b.HostPayout?.NetPayoutAmount ?? (b.SubtotalAmount + b.CleaningFee));
+                    earnings.Add(_helper.ConvertCurrency(myrSum, activeCurrency).convertedAmount);
+                }
             }
 
             var ratedProps = props.Where(p => p.ReviewCount > 0).ToList();
@@ -107,22 +150,24 @@ namespace AirbnbBooking.Controllers
             {
                 TotalListings = props.Count,
                 ActiveListings = props.Count(p => p.IsActive),
-                TotalBookings = bookings.Count,
+                TotalBookings = rangeBookings.Count,
                 ActiveStaysCount = bookings.Count(b => b.Status == "CheckedIn"),
                 OccupancyRatePercent = occupancy,
-                TotalGrossEarnings = payouts.Sum(p => p.GrossAmount),
-                TotalNetPayouts = payouts.Sum(p => p.NetPayoutAmount),
-                PendingPayoutAmount = payouts.Where(p => p.Status == "Pending").Sum(p => p.NetPayoutAmount),
+                TotalGrossEarnings = rangePayouts.Sum(p => p.GrossAmount),
+                TotalNetPayouts = rangePayouts.Sum(p => p.NetPayoutAmount),
+                PendingPayoutAmount = rangePayouts.Where(p => p.Status == "Pending").Sum(p => p.NetPayoutAmount),
                 AverageHostRating = ratedProps.Count > 0 ? Math.Round(ratedProps.Average(p => p.AverageRating), 2) : 0.0,
                 OpenServiceRequests = openRequests,
                 RangeDays = rangeDays,
+                ActiveCurrency = activeCurrency,
+                CurrencySymbol = currencySymbol,
                 UpcomingArrivals = bookings.Where(b => b.Status == "Confirmed" && b.CheckInDate >= DateTime.Today).OrderBy(b => b.CheckInDate).Take(5).ToList(),
                 UpcomingDepartures = bookings.Where(b => b.Status == "CheckedIn").OrderBy(b => b.CheckOutDate).Take(5).ToList(),
                 RecentBookings = bookings.OrderByDescending(b => b.BookingDate).Take(8).ToList(),
                 ChartLabels = labels,
                 MonthlyEarnings = earnings,
                 MonthlyBookingCounts = counts,
-                StatusDistribution = bookings.GroupBy(b => b.Status).ToDictionary(g => g.Key, g => g.Count())
+                StatusDistribution = rangeBookings.GroupBy(b => b.Status).ToDictionary(g => g.Key, g => g.Count())
             };
         }
 
@@ -164,6 +209,11 @@ namespace AirbnbBooking.Controllers
 
         private async Task<AdminDashboardViewModel> BuildAdminDashboardAsync(int rangeDays)
         {
+            await _helper.ExpireStalePendingBookingsAsync(_db);
+
+            string activeCurrency = _helper.GetActiveCurrency();
+            var (_, currencySymbol) = _helper.ConvertCurrency(0m, activeCurrency);
+
             var users = await _db.Users.ToListAsync();
             var props = await _db.Properties.ToListAsync();
             var bookings = await _db.Bookings.Include(b => b.Payments).ToListAsync();
@@ -180,14 +230,20 @@ namespace AirbnbBooking.Controllers
                 var mEnd = mStart.AddMonths(1);
                 monthLabels.Add(mStart.ToString("MMM yyyy"));
 
-                monthlyGmv.Add(payments
+                decimal gmvMyr = payments
                     .Where(p => p.Status is "Paid" or "PartiallyRefunded" && p.PaymentDate >= mStart && p.PaymentDate < mEnd)
-                    .Sum(p => p.Amount - p.RefundAmount));
+                    .Sum(p => p.Amount - p.RefundAmount);
+                monthlyGmv.Add(_helper.ConvertCurrency(gmvMyr, activeCurrency).convertedAmount);
 
                 monthlyUsers.Add(users.Count(u => u.CreatedAt >= mStart && u.CreatedAt < mEnd));
             }
 
-            decimal totalGuestServiceTax = bookings.Where(b => b.Status != "Cancelled").Sum(b => b.ServiceTax);
+            // Exclude unpaid Pending bookings from platform commission revenue and account for promo subsidies
+            var paidBookings = bookings
+                .Where(b => b.Status is "Confirmed" or "CheckedIn" or "Completed")
+                .ToList();
+            decimal totalGuestServiceTax = paidBookings.Sum(b => b.ServiceTax);
+            decimal totalPromoDiscounts = paidBookings.Sum(b => b.DiscountAmount);
             decimal totalHostCommission = payouts.Where(p => p.Status != "Reversed").Sum(p => p.PlatformFee);
 
             return new AdminDashboardViewModel
@@ -200,11 +256,14 @@ namespace AirbnbBooking.Controllers
                 ActiveProperties = props.Count(p => p.IsActive),
                 TotalBookings = bookings.Count,
                 PlatformGmv = payments.Where(p => p.Status is "Paid" or "PartiallyRefunded").Sum(p => p.Amount - p.RefundAmount),
-                PlatformCommissionRevenue = totalGuestServiceTax + totalHostCommission,
+                PlatformCommissionRevenue = Math.Max(0m, totalGuestServiceTax + totalHostCommission - totalPromoDiscounts),
+                TotalPromoSubsidies = totalPromoDiscounts,
                 TotalRefundsProcessed = payments.Sum(p => p.RefundAmount),
                 OpenDisputesCount = await _db.ServiceRequests.CountAsync(sr => sr.Status != "Resolved"),
                 FlaggedReviewsCount = await _db.Reviews.CountAsync(r => r.IsFlagged),
                 RangeDays = rangeDays,
+                ActiveCurrency = activeCurrency,
+                CurrencySymbol = currencySymbol,
                 MonthLabels = monthLabels,
                 MonthlyGmv = monthlyGmv,
                 MonthlyNewUsers = monthlyUsers,

@@ -39,13 +39,17 @@ namespace AirbnbBooking.Middleware
             "/Account/ResetPassword",
             "/Account/VerifyEmail",
             "/Account/ResendOtp",
+            "/Account/ChangePassword",
+            "/Account/VerifyPasswordChange",
+            "/Account/ResendPasswordChangeOtp",
             "/Booking/Create",
             "/Payment/Process"
         ];
 
         private static readonly string[] SensitiveAnyMethodPrefixes =
         [
-            "/Account/VerifyEmailLink"
+            "/Account/VerifyEmailLink",
+            "/Account/VerifyPasswordChangeLink"
         ];
 
         public RateLimitMiddleware(RequestDelegate next, IConfiguration config, RateLimitTelemetry telemetry)

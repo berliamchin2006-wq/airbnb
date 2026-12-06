@@ -21,6 +21,7 @@ namespace AirbnbBooking
 
         private const string SessionTokenCookieName = "StayNest_RefreshToken";
         private const string SessionIdClaimType = "SessionId";
+        private const string ProfilePhotoClaimType = "ProfilePhoto";
 
         private static readonly string[] ProfanityList =
         [
@@ -58,14 +59,21 @@ namespace AirbnbBooking
         // =====================================================================
         // 2. Manual Cookie Authentication + Rotating Session / Refresh Tokens
         // =====================================================================
-        public async Task SignInAsync(int userId, string email, string fullName, string role, bool rememberMe, int? sessionTokenId = null)
+        public async Task SignInAsync(int userId, string email, string fullName, string role, bool rememberMe, int? sessionTokenId = null, string? profilePhoto = null)
         {
+            string? resolvedPhoto = profilePhoto;
+            if (string.IsNullOrWhiteSpace(resolvedPhoto) && GetCurrentUserId() == userId)
+            {
+                resolvedPhoto = _http.HttpContext?.User.FindFirstValue(ProfilePhotoClaimType);
+            }
+
             List<Claim> claims =
             [
                 new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
                 new Claim(ClaimTypes.Name, email),
                 new Claim("FullName", fullName),
-                new Claim(ClaimTypes.Role, role)
+                new Claim(ClaimTypes.Role, role),
+                new Claim(ProfilePhotoClaimType, string.IsNullOrWhiteSpace(resolvedPhoto) ? "default.svg" : resolvedPhoto)
             ];
 
             int? resolvedSessionId = sessionTokenId;
@@ -180,7 +188,7 @@ namespace AirbnbBooking
                 IsEssential = true
             });
 
-            await SignInAsync(existing.User.Id, existing.User.Email, existing.User.FullName, existing.User.Role, true, replacement.Id);
+            await SignInAsync(existing.User.Id, existing.User.Email, existing.User.FullName, existing.User.Role, true, replacement.Id, existing.User.ProfilePhoto);
             return true;
         }
 
@@ -244,6 +252,30 @@ namespace AirbnbBooking
         public string GetCurrentUserRole() => _http.HttpContext?.User.FindFirstValue(ClaimTypes.Role) ?? "";
 
         public string GetCurrentUserFullName() => _http.HttpContext?.User.FindFirstValue("FullName") ?? "Guest";
+
+        public string? GetCurrentUserAvatarUrl(DB? db = null)
+        {
+            var uid = GetCurrentUserId();
+            if (!uid.HasValue) return null;
+
+            string? photo = _http.HttpContext?.User.FindFirstValue(ProfilePhotoClaimType);
+            if (string.IsNullOrWhiteSpace(photo) && db != null)
+            {
+                photo = db.Users.AsNoTracking()
+                    .Where(u => u.Id == uid.Value)
+                    .Select(u => u.ProfilePhoto)
+                    .FirstOrDefault();
+            }
+
+            if (string.IsNullOrWhiteSpace(photo) ||
+                photo.Equals("default.svg", StringComparison.OrdinalIgnoreCase) ||
+                photo.Equals("default.png", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return ResolvePhotoUrl(photo, "profiles");
+        }
 
         public bool IsOwnerOrAdmin(int resourceOwnerId)
         {
@@ -942,6 +974,51 @@ namespace AirbnbBooking
             {
                 await db.SaveChangesAsync();
             }
+        }
+
+        // =====================================================================
+        // 8b. Pending Booking Hold Expiration Helper (BUG-01)
+        // =====================================================================
+        public int GetPendingBookingHoldMinutes()
+        {
+            return int.TryParse(_config["Security:PendingBookingHoldMinutes"], out int m) && m > 0 ? m : 30;
+        }
+
+        /// <summary>
+        /// Automatically cancels unpaid Pending reservations older than the hold window (default 30 min),
+        /// freeing calendar dates and returning reserved PromoCode uses.
+        /// </summary>
+        public async Task<int> ExpireStalePendingBookingsAsync(DB db, int? propertyId = null)
+        {
+            int holdMinutes = GetPendingBookingHoldMinutes();
+            var expiryCutoff = DateTime.Now.AddMinutes(-holdMinutes);
+
+            var query = db.Bookings
+                .Include(b => b.PromoCode)
+                .Where(b => b.Status == "Pending" && b.BookingDate < expiryCutoff);
+
+            if (propertyId.HasValue)
+            {
+                query = query.Where(b => b.PropertyId == propertyId.Value);
+            }
+
+            var stale = await query.ToListAsync();
+            if (stale.Count == 0) return 0;
+
+            var now = DateTime.Now;
+            foreach (var b in stale)
+            {
+                b.Status = "Cancelled";
+                b.CancelledAt = now;
+                b.CancellationReason = $"Payment hold expired after {holdMinutes} minutes.";
+                if (b.PromoCode != null && b.PromoCode.CurrentUses > 0)
+                {
+                    b.PromoCode.CurrentUses--;
+                }
+            }
+
+            await db.SaveChangesAsync();
+            return stale.Count;
         }
 
         // =====================================================================

@@ -50,10 +50,50 @@
                 </span>
             </div>
         </div>
-        <div class="d-flex gap-2">
-            <button type="button" class="btn sn-btn-ghost btn-sm sn-wish-btn position-static rounded-pill px-3 @(Model.IsWishlisted ? "saved" : "")" style="width:auto;height:auto;box-shadow:none" data-property-id="@p.Id" aria-label="@(Model.IsWishlisted ? "Remove from saved stays" : "Save this stay")" aria-pressed="@(Model.IsWishlisted ? "true" : "false")">
-                <i class="bi @(Model.IsWishlisted ? "bi-heart-fill" : "bi-heart") me-1" aria-hidden="true"></i>Save
-            </button>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <div class="d-inline-flex align-items-center gap-1" data-wish-folder-group>
+                <button type="button"
+                        id="detailWishBtn"
+                        class="btn sn-btn-ghost btn-sm sn-wish-btn position-static rounded-pill px-3 @(Model.IsWishlisted ? "saved" : "")"
+                        style="width:auto;height:auto;box-shadow:none"
+                        data-property-id="@p.Id"
+                        data-folder-input="#detailWishFolderInput"
+                        aria-label="@(Model.IsWishlisted ? "Remove from saved stays" : "Save this stay")"
+                        aria-pressed="@(Model.IsWishlisted ? "true" : "false")">
+                    <i class="bi @(Model.IsWishlisted ? "bi-heart-fill" : "bi-heart") me-1" aria-hidden="true"></i><span data-wish-label>@(Model.IsWishlisted && !string.IsNullOrWhiteSpace(Model.SavedWishlistFolder) ? $"Saved · {Model.SavedWishlistFolder}" : (Model.IsWishlisted ? "Saved" : "Save"))</span>
+                </button>
+                @if (User.Identity?.IsAuthenticated == true)
+                {
+                    <div class="dropdown">
+                        <button type="button" class="btn sn-btn-ghost btn-sm rounded-pill px-2" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="Choose wishlist folder" title="Choose wishlist folder">
+                            <i class="bi bi-folder-plus" aria-hidden="true"></i>
+                        </button>
+                        <div class="dropdown-menu dropdown-menu-end sn-dropdown p-3" style="min-width:240px">
+                            <div class="small fw-semibold mb-2">Save to Wishlist Folder</div>
+                            <input type="text" id="detailWishFolderInput" class="form-control form-control-sm mb-2" maxlength="60" value="@(Model.SavedWishlistFolder ?? "Saved Stays")" placeholder="e.g. Penang Weekend" list="existingWishFolders" />
+                            <datalist id="existingWishFolders">
+                                <option value="Saved Stays"></option>
+                                @foreach (var folder in Model.WishlistFolders)
+                                {
+                                    <option value="@folder"></option>
+                                }
+                            </datalist>
+                            @if (Model.WishlistFolders.Any())
+                            {
+                                <div class="d-flex flex-wrap gap-1 mb-2">
+                                    @foreach (var folder in Model.WishlistFolders.Take(5))
+                                    {
+                                        <button type="button" class="btn btn-sm sn-btn-ghost py-0 px-2" style="font-size:.75rem" data-pick-wish-folder="@folder">@folder</button>
+                                    }
+                                </div>
+                            }
+                            <button type="button" class="btn sn-btn-primary btn-sm w-100" data-save-to-folder-for="#detailWishBtn">
+                                <i class="bi bi-heart-fill me-1" aria-hidden="true"></i>Save to Folder
+                            </button>
+                        </div>
+                    </div>
+                }
+            </div>
             @if (Helper.IsOwnerOrAdmin(p.HostId))
             {
                 <a asp-controller="Property" asp-action="Edit" asp-route-id="@p.Id" class="btn sn-btn-dark btn-sm"><i class="bi bi-pencil me-1" aria-hidden="true"></i>Edit Listing</a>
@@ -276,14 +316,16 @@
     <div class="modal fade" id="galleryLightboxModal" tabindex="-1" aria-labelledby="galleryLightboxTitle" aria-hidden="true">
         <div class="modal-dialog modal-xl modal-dialog-centered">
             <div class="modal-content">
-                <div class="modal-header border-bottom">
-                    <div>
-                        <h2 class="h6 fw-bold modal-title mb-0" id="galleryLightboxTitle">@p.Title</h2>
+                <div class="modal-header d-flex align-items-start justify-content-between gap-3 border-bottom">
+                    <div class="min-w-0 flex-grow-1">
+                        <h2 class="h6 fw-bold modal-title mb-0 text-truncate" id="galleryLightboxTitle">@p.Title</h2>
                         <div class="small text-muted" id="lightboxCaption"></div>
                     </div>
-                    <div class="d-flex align-items-center gap-3">
-                        <span class="small fw-semibold sn-num text-muted" id="lightboxCounter"></span>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close gallery"></button>
+                    <div class="d-flex align-items-center gap-3 ms-auto flex-shrink-0">
+                        <span class="small fw-semibold sn-num text-muted text-nowrap" id="lightboxCounter"></span>
+                        <button type="button" class="btn sn-icon-btn sn-lightbox-close" data-bs-dismiss="modal" aria-label="Close gallery">
+                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                        </button>
                     </div>
                 </div>
                 <div class="modal-body p-3 text-center">

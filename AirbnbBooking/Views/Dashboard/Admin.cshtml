@@ -27,9 +27,9 @@
         </div>
         <div class="col-6 col-lg-3">
             <div class="sn-kpi">
-                <div class="small text-muted">Platform Revenue (Fees)</div>
+                <div class="small text-muted">Platform Revenue (Net Fees)</div>
                 <div class="fs-3 fw-bold mt-1">@Helper.FormatMoney(Model.PlatformCommissionRevenue)</div>
-                <div class="small text-muted">10% Guest Tax + 3% Host Fee</div>
+                <div class="small text-muted">10% Tax + 3% Host Fee@(Model.TotalPromoSubsidies > 0 ? $" − {Helper.FormatMoney(Model.TotalPromoSubsidies)} promos" : "")</div>
             </div>
         </div>
         <div class="col-6 col-lg-3">
@@ -113,13 +113,15 @@
     <script src="~/lib/chartjs/chart.umd.min.js"></script>
     <script>
         const adminDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const adminCurrCode = @Html.Raw(JsonSerializer.Serialize(Model.ActiveCurrency));
+        const adminCurrSym = @Html.Raw(JsonSerializer.Serialize(Model.CurrencySymbol));
         new Chart(document.getElementById('adminGmvChart'), {
             type: 'line',
             data: {
                 labels: @Html.Raw(JsonSerializer.Serialize(Model.MonthLabels)),
                 datasets: [
                     {
-                        label: 'Platform GMV (MYR)',
+                        label: `Platform GMV (${adminCurrCode})`,
                         data: @Html.Raw(JsonSerializer.Serialize(Model.MonthlyGmv)),
                         borderColor: '#c81942',
                         backgroundColor: 'rgba(200,25,66,0.14)',
@@ -138,7 +140,12 @@
             },
             options: {
                 scales: {
-                    y: { beginAtZero: true },
+                    y: {
+                        beginAtZero: true,
+                        ticks: {
+                            callback: val => `${adminCurrSym} ${Number(val).toLocaleString()}`
+                        }
+                    },
                     y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, ticks: { stepSize: 1 } }
                 }
             }

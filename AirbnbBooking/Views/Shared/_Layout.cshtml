@@ -1,4 +1,5 @@
 @inject Helper Helper
+@inject DB Db
 @inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
 @{
     var theme = Context.Request.Cookies["StayNest_Theme"] ?? "light";
@@ -6,6 +7,7 @@
     bool isAuth = User.Identity?.IsAuthenticated == true;
     string role = Helper.GetCurrentUserRole();
     string fullName = Helper.GetCurrentUserFullName();
+    string? avatarUrl = isAuth ? Helper.GetCurrentUserAvatarUrl(Db) : null;
     string avatarInitial = string.IsNullOrWhiteSpace(fullName) ? "U" : fullName.Trim()[0].ToString().ToUpperInvariant();
     string ctrl = ViewContext.RouteData.Values["controller"]?.ToString() ?? "";
     string act = ViewContext.RouteData.Values["action"]?.ToString() ?? "";
@@ -143,14 +145,31 @@
                             <!-- User Account Menu -->
                             <div class="dropdown">
                                 <button class="btn sn-user-pill dropdown-toggle d-flex align-items-center gap-2" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Account menu for @fullName">
-                                    <span class="sn-avatar-initial" aria-hidden="true">@avatarInitial</span>
+                                    @if (!string.IsNullOrEmpty(avatarUrl))
+                                    {
+                                        <img src="@avatarUrl" alt="" class="sn-avatar-img" width="28" height="28" />
+                                    }
+                                    else
+                                    {
+                                        <span class="sn-avatar-initial" aria-hidden="true">@avatarInitial</span>
+                                    }
                                     <span class="d-none d-md-inline text-truncate" style="max-width:120px">@fullName</span>
                                     <span class="badge sn-role-badge">@role</span>
                                 </button>
                                 <ul class="dropdown-menu dropdown-menu-end sn-dropdown">
-                                    <li class="px-3 py-2 small text-muted border-bottom">
-                                        <div class="fw-semibold text-body">@fullName</div>
-                                        <div>@User.Identity?.Name</div>
+                                    <li class="px-3 py-2 small text-muted border-bottom d-flex align-items-center gap-2">
+                                        @if (!string.IsNullOrEmpty(avatarUrl))
+                                        {
+                                            <img src="@avatarUrl" alt="" class="sn-avatar-img sn-avatar-img-lg" width="36" height="36" />
+                                        }
+                                        else
+                                        {
+                                            <span class="sn-avatar-initial sn-avatar-initial-lg" aria-hidden="true">@avatarInitial</span>
+                                        }
+                                        <div class="min-w-0">
+                                            <div class="fw-semibold text-body text-truncate">@fullName</div>
+                                            <div class="text-truncate">@User.Identity?.Name</div>
+                                        </div>
                                     </li>
                                     <li><a class="dropdown-item" asp-controller="Account" asp-action="Profile"><i class="bi bi-person-circle me-2" aria-hidden="true"></i>Profile &amp; Verification</a></li>
                                     <li><a class="dropdown-item" asp-controller="Account" asp-action="Sessions"><i class="bi bi-laptop me-2" aria-hidden="true"></i>Signed-In Devices</a></li>

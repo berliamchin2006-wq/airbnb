@@ -57,6 +57,28 @@ TEST PAYMENT CARD (Luhn Valid)
 - CVV         : 123
 
 --------------------------------------------------------------------------------
+DEMO WALKTHROUGH DATA (QR CHECK-IN, DOUBLE-BLIND REVIEWS & CSV BATCH IMPORT)
+--------------------------------------------------------------------------------
+1. Seeded QR Check-In Pass Tokens (Host -> Stay -> QR Scanner):
+   - QR-SN-SUNWAY-1004 : Active Checked-In Stay (SN-2026-1004, host1@staynest.my)
+   - QR-SN-LGK-1005    : Upcoming Confirmed Stay (SN-2026-1005, host2@staynest.my)
+   - Note: Scanning/entering a QR token first shows a Step 2 Guest Preview Card
+     and only checks the guest in once the Host clicks "Confirm Check-In".
+   - Confirmed bookings also include "Email QR Pass" (inline QR + PNG attachment)
+     and direct "Download PNG".
+
+2. 14-Day Double-Blind Mutual Review Demo:
+   - Log in as host2@staynest.my (Password123!) -> Reviews -> Pending Reviews.
+   - Booking SN-2026-1003 (Cameron Highlands Cottage) already has guest3's hidden
+     review waiting. Submitting Host 2's review unlocks & publishes BOTH reviews
+     immediately.
+
+3. Sample CSV for Host Batch Property Import (Property -> My Listings -> Batch CSV Import):
+   Title,PropertyType,Address,City,State,Postcode,MaxGuests,Bedrooms,Beds,Bathrooms,BaseNightlyRate,CleaningFee,CustomWeekendRate,CancellationPolicy,Description
+   "Bukit Bintang Modern Loft",Apartment,"88 Jalan Bukit Bintang","Kuala Lumpur","Kuala Lumpur",55100,4,1,2,1,240,50,290,Flexible,"Stylish city loft steps from Pavilion KL with high-speed Wi-Fi and skyline balcony."
+   "Batu Ferringhi Sea View Condo",Condominium,"12 Jalan Batu Ferringhi","George Town","Penang",11100,6,2,3,2,320,65,380,Moderate,"Bright beachfront condo overlooking Batu Ferringhi bay with pool and free parking."
+
+--------------------------------------------------------------------------------
 8 SYSTEM MODULES OVERVIEW
 --------------------------------------------------------------------------------
 Module 1 : User & Identity Management (AccountController)

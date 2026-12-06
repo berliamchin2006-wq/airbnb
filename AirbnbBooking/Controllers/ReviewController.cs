@@ -182,6 +182,11 @@ namespace AirbnbBooking.Controllers
                 TempData["Error"] = "Host reviews can only be submitted after check-out is completed.";
                 return RedirectToAction(nameof(Pending));
             }
+            if (booking.Review?.HostSubmittedAt != null)
+            {
+                TempData["Info"] = "You have already submitted your host review for this stay.";
+                return RedirectToAction(nameof(Pending));
+            }
 
             return View(new HostReviewViewModel
             {
@@ -210,6 +215,11 @@ namespace AirbnbBooking.Controllers
             if (booking.Status != "Completed")
             {
                 TempData["Error"] = "Host reviews can only be submitted after check-out is completed.";
+                return RedirectToAction(nameof(Pending));
+            }
+            if (booking.Review?.HostSubmittedAt != null)
+            {
+                TempData["Info"] = "You have already submitted your host review for this stay.";
                 return RedirectToAction(nameof(Pending));
             }
 

@@ -39,8 +39,10 @@ namespace AirbnbBooking.Services
             IEnumerable<SeasonalRate> seasonalRates,
             DateTime checkIn,
             DateTime checkOut,
-            PromoCode? promo = null)
+            PromoCode? promo = null,
+            Func<decimal, string>? formatMoney = null)
         {
+            formatMoney ??= v => $"RM {v:N2}";
             var start = checkIn.Date;
             var end = checkOut.Date;
             int nights = Math.Max(1, (end - start).Days);
@@ -92,7 +94,7 @@ namespace AirbnbBooking.Services
                 }
                 else if (subtotal < promo.MinSpend)
                 {
-                    promoMsg = $"Minimum stay subtotal of RM {promo.MinSpend:N2} required for {promo.Code}.";
+                    promoMsg = $"Minimum stay subtotal of {formatMoney(promo.MinSpend)} required for {promo.Code}.";
                 }
                 else
                 {
@@ -100,7 +102,7 @@ namespace AirbnbBooking.Services
                         ? Math.Round(preDiscountTotal * (promo.DiscountValue / 100m), 2)
                         : Math.Min(preDiscountTotal, promo.DiscountValue);
                     appliedCode = promo.Code;
-                    promoMsg = $"Promo {promo.Code} applied (-RM {discount:N2}).";
+                    promoMsg = $"Promo {promo.Code} applied (-{formatMoney(discount)}).";
                 }
             }
 

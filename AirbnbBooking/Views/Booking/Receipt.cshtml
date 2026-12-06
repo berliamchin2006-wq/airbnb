@@ -1,7 +1,9 @@
 @model Booking
+@inject Helper Helper
 @{
     ViewData["Title"] = $"E-Receipt {Model.BookingReference}";
     var latestPayment = Model.Payments.OrderByDescending(p => p.PaymentDate).FirstOrDefault();
+    string activeCurrency = Helper.GetActiveCurrency();
 }
 <div class="container-xl py-4" style="max-width:780px">
     <div class="d-flex justify-content-between align-items-center mb-3 no-print">
@@ -43,22 +45,22 @@
 
         <table class="table table-bordered small mb-4">
             <thead class="table-light">
-                <tr><th>Description</th><th class="text-end">Amount (MYR)</th></tr>
+                <tr><th>Description</th><th class="text-end">Amount (@activeCurrency)</th></tr>
             </thead>
             <tbody>
                 <tr>
-                    <td>Accommodation (@Model.CheckInDate.ToString("dd MMM yyyy") – @Model.CheckOutDate.ToString("dd MMM yyyy"), @Model.TotalNights nights × avg RM @Model.AverageNightlyRate.ToString("N2"))</td>
-                    <td class="text-end">RM @Model.SubtotalAmount.ToString("N2")</td>
+                    <td>Accommodation (@Model.CheckInDate.ToString("dd MMM yyyy") – @Model.CheckOutDate.ToString("dd MMM yyyy"), @Model.TotalNights nights × avg @Helper.FormatMoney(Model.AverageNightlyRate))</td>
+                    <td class="text-end">@Helper.FormatMoney(Model.SubtotalAmount)</td>
                 </tr>
-                <tr><td>Cleaning &amp; Turnover Fee</td><td class="text-end">RM @Model.CleaningFee.ToString("N2")</td></tr>
-                <tr><td>Platform Service Tax (10%)</td><td class="text-end">RM @Model.ServiceTax.ToString("N2")</td></tr>
+                <tr><td>Cleaning &amp; Turnover Fee</td><td class="text-end">@Helper.FormatMoney(Model.CleaningFee)</td></tr>
+                <tr><td>Platform Service Tax (10%)</td><td class="text-end">@Helper.FormatMoney(Model.ServiceTax)</td></tr>
                 @if (Model.DiscountAmount > 0)
                 {
-                    <tr class="text-success"><td>Promo Code (@Model.PromoCode?.Code)</td><td class="text-end">-RM @Model.DiscountAmount.ToString("N2")</td></tr>
+                    <tr class="text-success"><td>Promo Code (@Model.PromoCode?.Code)</td><td class="text-end">-@Helper.FormatMoney(Model.DiscountAmount)</td></tr>
                 }
                 <tr class="fw-bold fs-6">
                     <td>Total Charged</td>
-                    <td class="text-end">RM @Model.TotalAmount.ToString("N2")</td>
+                    <td class="text-end">@Helper.FormatMoney(Model.TotalAmount)</td>
                 </tr>
             </tbody>
         </table>
@@ -74,7 +76,7 @@
                 @if (latestPayment.RefundAmount > 0)
                 {
                     <div class="text-danger mt-2 pt-2 border-top">
-                        <strong>Refund Processed:</strong> RM @latestPayment.RefundAmount.ToString("N2") (@latestPayment.RefundReason)
+                        <strong>Refund Processed:</strong> @Helper.FormatMoney(latestPayment.RefundAmount) (@latestPayment.RefundReason)
                     </div>
                 }
             </div>

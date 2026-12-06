@@ -23,8 +23,21 @@
             <div class="col-6"><span class="text-muted d-block">Check-Out</span><strong>@Model.CheckOutDate.ToString("dd MMM yyyy") (11:00 AM)</strong></div>
         </div>
 
-        <div class="d-flex justify-content-center gap-2 no-print">
-            <button type="button" onclick="window.print()" class="btn sn-btn-dark btn-sm"><i class="bi bi-printer me-1"></i>Print / Save PDF</button>
+        <div class="d-flex flex-wrap justify-content-center gap-2 no-print">
+            @if (Model.Status is "Confirmed" or "CheckedIn")
+            {
+                <form asp-action="SendQrPassEmail" method="post" class="d-inline">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="id" value="@Model.Id" />
+                    <button type="submit" class="btn sn-btn-primary btn-sm">
+                        <i class="bi bi-envelope-arrow-up me-1" aria-hidden="true"></i>Email QR Pass
+                    </button>
+                </form>
+            }
+            <a asp-action="DownloadQrPng" asp-route-id="@Model.Id" class="btn sn-btn-ghost btn-sm">
+                <i class="bi bi-download me-1" aria-hidden="true"></i>Download PNG
+            </a>
+            <button type="button" onclick="window.print()" class="btn sn-btn-dark btn-sm"><i class="bi bi-printer me-1" aria-hidden="true"></i>Print / Save PDF</button>
             <a asp-action="Details" asp-route-id="@Model.Id" class="btn sn-btn-ghost btn-sm">Back to Booking</a>
         </div>
     </div>

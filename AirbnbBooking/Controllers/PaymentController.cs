@@ -41,6 +41,16 @@ namespace AirbnbBooking.Controllers
             if (booking == null) return NotFound();
             if (!_helper.IsOwnerOrAdmin(booking.GuestId)) return Forbid();
 
+            if (booking.Status == "Pending")
+            {
+                await _helper.ExpireStalePendingBookingsAsync(_db, booking.PropertyId);
+                if (booking.Status == "Cancelled")
+                {
+                    TempData["Error"] = $"Your {_helper.GetPendingBookingHoldMinutes()}-minute payment hold for {booking.BookingReference} has expired and the dates were released. Please book again.";
+                    return RedirectToAction("Details", "Booking", new { id = bookingId });
+                }
+            }
+
             if (booking.Status != "Pending")
             {
                 TempData["Info"] = $"Booking {booking.BookingReference} is already {booking.Status}.";
@@ -71,6 +81,16 @@ namespace AirbnbBooking.Controllers
 
             if (booking == null) return NotFound();
             if (!_helper.IsOwnerOrAdmin(booking.GuestId)) return Forbid();
+
+            if (booking.Status == "Pending")
+            {
+                await _helper.ExpireStalePendingBookingsAsync(_db, booking.PropertyId);
+                if (booking.Status == "Cancelled")
+                {
+                    TempData["Error"] = $"Your {_helper.GetPendingBookingHoldMinutes()}-minute payment hold for {booking.BookingReference} expired before payment completed. Please create a new reservation.";
+                    return RedirectToAction("Details", "Booking", new { id = booking.Id });
+                }
+            }
 
             if (booking.Status != "Pending")
             {
@@ -144,9 +164,10 @@ namespace AirbnbBooking.Controllers
                 "Booking", $"/Booking/Details/{booking.Id}");
 
             _helper.CreateNotification(_db, booking.GuestId, "Payment Confirmed — QR Pass Ready",
-                $"Paid RM {booking.TotalAmount:N2} ({txnRef}). Your check-in QR pass is ready.",
+                $"Paid {_helper.FormatMoney(booking.TotalAmount)} ({txnRef}). Your check-in QR pass is ready.",
                 "Payment", $"/Booking/CheckInPass/{booking.Id}");
 
+            string? checkInPassUrl = Url.Action("CheckInPass", "Booking", new { id = booking.Id }, Request.Scheme);
             bool emailSent = await _email.SendBookingConfirmationAsync(
                 booking.Guest.Email,
                 booking.Guest.FullName,
@@ -155,14 +176,15 @@ namespace AirbnbBooking.Controllers
                 booking.TotalAmount,
                 booking.CheckInDate.ToString("dd MMM yyyy"),
                 booking.CheckOutDate.ToString("dd MMM yyyy"),
-                booking.QrCheckInToken);
+                booking.QrCheckInToken,
+                checkInPassUrl);
 
             _helper.LogAudit(_db, booking.GuestId, booking.Guest.Email, "Payment", "PaymentCaptured",
-                $"Captured RM {booking.TotalAmount:N2} via {methodLabel} (Ref: {txnRef}) for {booking.BookingReference}. E-Receipt email sent={emailSent}.",
+                $"Captured RM {booking.TotalAmount:N2} via {methodLabel} (Ref: {txnRef}) for {booking.BookingReference}. E-Receipt & QR Pass email sent={emailSent}.",
                 "Info", "Payment", payment.Id);
 
             TempData["Success"] = emailSent
-                ? $"Payment successful ({txnRef})! Confirmation & E-Receipt emailed to {booking.Guest.Email}."
+                ? $"Payment successful ({txnRef})! Confirmation, E-Receipt & QR Check-In Pass emailed to {booking.Guest.Email}."
                 : $"Payment successful ({txnRef})! Your reservation is confirmed and QR Check-In Pass is ready.";
 
             return RedirectToAction("Receipt", "Booking", new { id = booking.Id });
