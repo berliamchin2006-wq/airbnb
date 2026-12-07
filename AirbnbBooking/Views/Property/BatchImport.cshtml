@@ -4,13 +4,12 @@
 }
 <div class="container-xl py-4" style="max-width:740px">
     <div class="sn-card p-4 p-md-5">
-        <span class="sn-eyebrow">Module 2 · Batch Insert</span>
-        <h2 class="fw-bold mt-2 mb-2">Batch Import Listings via CSV</h2>
+        <h2 class="fw-bold mb-2">Batch Import Listings via CSV</h2>
         <p class="small text-muted mb-3">Upload a comma-separated CSV file (RFC-4180 quoted commas supported) to publish multiple property listings at once.</p>
 
-        <div class="sn-soft-box p-3 small font-monospace mb-4">
-            Title,PropertyType,Address,City,State,Postcode,BaseNightlyRate,MaxGuests,Description<br />
-            Bangsar South Cozy Studio,Studio,"8, Jalan Kerinchi, Bangsar South",Kuala Lumpur,Kuala Lumpur,59200,190,2,"Modern urban studio near LRT with skyline views."
+        <div class="sn-soft-box p-3 small font-monospace mb-4" style="overflow-wrap:anywhere">
+            Title,<wbr />PropertyType,<wbr />Address,<wbr />City,<wbr />State,<wbr />Postcode,<wbr />BaseNightlyRate,<wbr />MaxGuests,<wbr />Description<br />
+            Bangsar South Cozy Studio,<wbr />Studio,<wbr />"8, Jalan Kerinchi, Bangsar South",<wbr />Kuala Lumpur,<wbr />Kuala Lumpur,<wbr />59200,<wbr />190,<wbr />2,<wbr />"Modern urban studio near LRT with skyline views."
         </div>
 
         @if (Model.ImportedCount > 0)
