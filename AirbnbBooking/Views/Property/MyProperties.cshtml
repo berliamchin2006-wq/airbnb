@@ -62,8 +62,8 @@
                             <td class="small">
                                 <strong>@Helper.FormatMoney(p.BaseNightlyRate)</strong> / @Helper.FormatMoney(p.CustomWeekendRate)
                             </td>
-                            <td class="small">@p.SeasonalRates.Count rule(s)</td>
-                            <td class="small">★ @(p.ReviewCount > 0 ? $"{p.AverageRating:0.0} ({p.ReviewCount})" : "New")</td>
+                            <td class="small text-nowrap">@p.SeasonalRates.Count rule(s)</td>
+                            <td class="small text-nowrap">★ @(p.ReviewCount > 0 ? $"{p.AverageRating:0.0} ({p.ReviewCount})" : "New")</td>
                             <td>
                                 <span class="sn-status @(p.IsActive ? "sn-status-Verified" : "sn-status-Unverified")">
                                     @(p.IsActive ? "Published" : "Draft")

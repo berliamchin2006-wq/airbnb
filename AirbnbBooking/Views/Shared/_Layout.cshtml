@@ -50,7 +50,7 @@
                 </button>
 
                 <div class="collapse navbar-collapse" id="mainNav">
-                    <ul class="navbar-nav me-auto mb-2 mb-lg-0 gap-1 ms-lg-4">
+                    <ul class="navbar-nav me-auto mb-2 mb-lg-0 gap-0 gap-xxl-1 ms-lg-2 ms-xxl-4">
                         <li class="nav-item">
                             <a class="nav-link sn-nav-link @(ctrl == "Property" && act == "Catalog" ? "active" : "")" asp-controller="Property" asp-action="Catalog">
                                 <i class="bi bi-compass me-1" aria-hidden="true"></i>Explore
@@ -121,7 +121,7 @@
                         }
                     </ul>
 
-                    <div class="d-flex align-items-center gap-2">
+                    <div class="d-flex align-items-center gap-1 gap-xxl-2 sn-nav-actions">
                         <!-- Currency Switcher -->
                         <select id="currencySwitcher" class="form-select form-select-sm sn-pill-select" aria-label="Display currency">
                             <option value="MYR" selected="@(currency == "MYR")">MYR (RM)</option>
@@ -153,7 +153,7 @@
                                     {
                                         <span class="sn-avatar-initial" aria-hidden="true">@avatarInitial</span>
                                     }
-                                    <span class="d-none d-md-inline text-truncate" style="max-width:120px">@fullName</span>
+                                    <span class="d-inline d-lg-none d-xl-inline text-truncate sn-user-name">@fullName</span>
                                     <span class="badge sn-role-badge">@role</span>
                                 </button>
                                 <ul class="dropdown-menu dropdown-menu-end sn-dropdown">
