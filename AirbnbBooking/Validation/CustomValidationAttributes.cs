@@ -201,12 +201,17 @@ namespace AirbnbBooking.Validation
             if (value is not string raw || string.IsNullOrWhiteSpace(raw))
                 return ValidationResult.Success;
 
-            var match = Regex.Match(raw.Trim(), @"^(0[1-9]|1[0-2])\/(\d{2})$");
+            var match = Regex.Match(raw.Trim(), @"^(\d{1,2})\/(\d{1,2})$");
             if (!match.Success)
-                return new ValidationResult(ErrorMessage ?? "Expiry date must follow MM/YY format.");
+                return new ValidationResult(ErrorMessage ?? "Enter both 2-digit month (01–12) and 2-digit year (YY).");
 
-            int month = int.Parse(match.Groups[1].Value);
-            int year = 2000 + int.Parse(match.Groups[2].Value);
+            if (!int.TryParse(match.Groups[1].Value, out int month) || month < 1 || month > 12)
+                return new ValidationResult("Expiry month must be between 01 and 12.");
+
+            if (match.Groups[2].Value.Length != 2 || !int.TryParse(match.Groups[2].Value, out int yy))
+                return new ValidationResult("Enter a 2-digit expiry year (e.g. 29).");
+
+            int year = 2000 + yy;
             var expiryEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
             if (expiryEnd < DateTime.Today)
                 return new ValidationResult("This card has already expired.");
@@ -346,12 +351,17 @@ namespace AirbnbBooking.Validation
                 {
                     digits = "0" + digits[2..];
                 }
+                else if (!digits.StartsWith('0'))
+                {
+                    // Allow local entry without leading trunk '0' when MY (+60) is selected (e.g. 12-3456789 or 11-22334455)
+                    digits = "0" + digits;
+                }
 
                 // Mobile: 011-XXXXXXXX (11), 015-XXXXXXXX (11), 01[0,2-9]-XXXXXXX (10); Landline: 0[3-9]-XXXXXXX(X) (9-10)
                 bool valid = Regex.IsMatch(digits, @"^(011\d{8}|015\d{8}|01[02346789]\d{7}|0[3-9]\d{7,8})$");
                 if (!valid)
                 {
-                    errorMessage = "Enter a valid Malaysia (+60) number, e.g. 012-3456789, 011-22334455, or +60 12-345 6789.";
+                    errorMessage = "Enter a valid Malaysia (+60) number, e.g. 12-3456789, 012-3456789, or +60 12-345 6789.";
                     return false;
                 }
                 return true;
@@ -494,6 +504,53 @@ namespace AirbnbBooking.Validation
             FutureDateAttribute.MergeAttribute(context.Attributes, "data-val", "true");
             FutureDateAttribute.MergeAttribute(context.Attributes, "data-val-countryphone", FormatErrorMessage(context.ModelMetadata.GetDisplayName()));
             FutureDateAttribute.MergeAttribute(context.Attributes, "data-val-countryphone-countryprop", CountryPropertyName);
+        }
+    }
+
+    /// <summary>
+    /// Ensures person/holder names contain letters (and valid name punctuation like spaces, ', -, ., /, @) without digits.
+    /// </summary>
+    public class PersonNameAttribute : ValidationAttribute, IClientModelValidator
+    {
+        public string? RequirePaymentMethod { get; set; }
+
+        public static bool IsValidPersonName(string? rawName)
+        {
+            if (string.IsNullOrWhiteSpace(rawName)) return true;
+            string trimmed = rawName.Trim();
+            if (Regex.IsMatch(trimmed, @"\p{Nd}")) return false;
+            return Regex.IsMatch(trimmed, @"^[\p{L}\p{M}][\p{L}\p{M}\s'\.\-/@]*$");
+        }
+
+        protected override ValidationResult? IsValid(object? value, ValidationContext validationContext)
+        {
+            if (!string.IsNullOrEmpty(RequirePaymentMethod))
+            {
+                var pmProp = validationContext.ObjectType.GetProperty("PaymentMethod");
+                if (pmProp != null)
+                {
+                    var pmVal = pmProp.GetValue(validationContext.ObjectInstance) as string;
+                    if (!string.IsNullOrEmpty(pmVal) && !string.Equals(pmVal, RequirePaymentMethod, StringComparison.Ordinal))
+                        return ValidationResult.Success;
+                }
+            }
+
+            if (value is not string raw || string.IsNullOrWhiteSpace(raw))
+                return ValidationResult.Success;
+
+            if (!IsValidPersonName(raw))
+                return new ValidationResult(FormatErrorMessage(validationContext.DisplayName));
+
+            return ValidationResult.Success;
+        }
+
+        public override string FormatErrorMessage(string name)
+            => ErrorMessage ?? $"{name} must contain letters only and cannot include numbers.";
+
+        public void AddValidation(ClientModelValidationContext context)
+        {
+            FutureDateAttribute.MergeAttribute(context.Attributes, "data-val", "true");
+            FutureDateAttribute.MergeAttribute(context.Attributes, "data-val-personname", FormatErrorMessage(context.ModelMetadata.GetDisplayName()));
         }
     }
 }

@@ -12,6 +12,7 @@ namespace AirbnbBooking.Models
     {
         [Required(ErrorMessage = "Full name is required.")]
         [StringLength(100, MinimumLength = 2)]
+        [PersonName]
         [Display(Name = "Full Name")]
         public string FullName { get; set; } = "";
 
@@ -122,7 +123,7 @@ namespace AirbnbBooking.Models
         public string? CurrentIdDocumentPhoto { get; set; }
         public string MaskedBankAccount { get; set; } = "Not configured";
 
-        [Required, StringLength(100, MinimumLength = 2)]
+        [Required, StringLength(100, MinimumLength = 2), PersonName]
         [Display(Name = "Full Name")]
         public string FullName { get; set; } = "";
 
@@ -154,7 +155,7 @@ namespace AirbnbBooking.Models
         [MaxLength(40), Display(Name = "Bank Account Number")]
         public string? BankAccountNumber { get; set; }
 
-        [MaxLength(100), Display(Name = "Account Holder Name")]
+        [MaxLength(100), PersonName, Display(Name = "Account Holder Name")]
         public string? BankHolderName { get; set; }
 
         [Display(Name = "Theme")]
@@ -431,15 +432,24 @@ namespace AirbnbBooking.Models
 
         [Display(Name = "Cardholder Name")]
         [MaxLength(100)]
+        [PersonName(RequirePaymentMethod = "Credit / Debit Card")]
         public string? CardHolderName { get; set; }
 
         [Display(Name = "Card Number")]
         [LuhnCardNumber]
         public string? CardNumber { get; set; }
 
-        [Display(Name = "Expiry (MM/YY)")]
+        [Display(Name = "Expiry (MM / YY)")]
         [ValidCardExpiry]
         public string? CardExpiry { get; set; }
+
+        [Display(Name = "Expiry Month")]
+        [MaxLength(2)]
+        public string? CardExpiryMonth { get; set; }
+
+        [Display(Name = "Expiry Year")]
+        [MaxLength(2)]
+        public string? CardExpiryYear { get; set; }
 
         [Display(Name = "CVV")]
         [MaxLength(4)]
@@ -466,8 +476,44 @@ namespace AirbnbBooking.Models
                     yield return new ValidationResult("Cardholder name is required for card payments.", [nameof(CardHolderName)]);
                 if (string.IsNullOrWhiteSpace(CardNumber))
                     yield return new ValidationResult("Card number is required for card payments.", [nameof(CardNumber)]);
-                if (string.IsNullOrWhiteSpace(CardExpiry))
-                    yield return new ValidationResult("Card expiry (MM/YY) is required.", [nameof(CardExpiry)]);
+
+                // Combine split Month & Year boxes if CardExpiry was not already synced
+                string mm = (CardExpiryMonth ?? "").Trim();
+                string yy = (CardExpiryYear ?? "").Trim();
+                if (!string.IsNullOrEmpty(mm) || !string.IsNullOrEmpty(yy))
+                {
+                    string paddedMm = mm.Length == 1 && char.IsDigit(mm[0]) ? "0" + mm : mm;
+                    CardExpiry = $"{paddedMm}/{yy}";
+                }
+
+                if (string.IsNullOrWhiteSpace(CardExpiry) || CardExpiry == "/")
+                {
+                    yield return new ValidationResult("Card expiry month and year (MM / YY) are required.", [nameof(CardExpiry)]);
+                }
+                else
+                {
+                    var expMatch = System.Text.RegularExpressions.Regex.Match(CardExpiry.Trim(), @"^(\d{1,2})\/(\d{1,2})$");
+                    if (!expMatch.Success)
+                    {
+                        yield return new ValidationResult("Enter both 2-digit month (01–12) and 2-digit year (YY).", [nameof(CardExpiry)]);
+                    }
+                    else if (!int.TryParse(expMatch.Groups[1].Value, out int expM) || expM < 1 || expM > 12)
+                    {
+                        yield return new ValidationResult("Expiry month must be between 01 and 12.", [nameof(CardExpiry)]);
+                    }
+                    else if (expMatch.Groups[2].Value.Length != 2 || !int.TryParse(expMatch.Groups[2].Value, out int expY))
+                    {
+                        yield return new ValidationResult("Enter a 2-digit expiry year (e.g. 29).", [nameof(CardExpiry)]);
+                    }
+                    else
+                    {
+                        int fullYear = 2000 + expY;
+                        var expiryEnd = new DateTime(fullYear, expM, DateTime.DaysInMonth(fullYear, expM));
+                        if (expiryEnd < DateTime.Today)
+                            yield return new ValidationResult("This card has already expired.", [nameof(CardExpiry)]);
+                    }
+                }
+
                 if (string.IsNullOrWhiteSpace(CardCvv))
                     yield return new ValidationResult("Card CVV is required.", [nameof(CardCvv)]);
                 else if (!System.Text.RegularExpressions.Regex.IsMatch(CardCvv.Trim(), @"^\d{3,4}$"))

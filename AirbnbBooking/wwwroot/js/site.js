@@ -212,6 +212,25 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // 0c. Password Visibility Toggle ([data-pw-toggle])
+    document.addEventListener('click', (e) => {
+        const toggleBtn = e.target.closest('[data-pw-toggle]');
+        if (!toggleBtn) return;
+        const wrap = toggleBtn.closest('.sn-pw-wrap');
+        const input = wrap ? wrap.querySelector('input') : null;
+        if (!input) return;
+
+        const reveal = input.type === 'password';
+        input.type = reveal ? 'text' : 'password';
+        toggleBtn.setAttribute('aria-pressed', reveal ? 'true' : 'false');
+        toggleBtn.setAttribute('aria-label', reveal ? 'Hide password' : 'Show password');
+        toggleBtn.setAttribute('title', reveal ? 'Hide password' : 'Show password');
+        const icon = toggleBtn.querySelector('i');
+        if (icon) {
+            icon.className = reveal ? 'bi bi-eye-slash' : 'bi bi-eye';
+        }
+    });
+
     // 1. Register PWA Service Worker
     if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});

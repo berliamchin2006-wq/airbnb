@@ -1450,6 +1450,71 @@ code { color: #9d174d; }
     color: var(--sn-ink);
 }
 
+/* Password Visibility Toggle Wrapper */
+.sn-pw-wrap {
+    position: relative;
+    display: block;
+}
+.sn-pw-wrap .form-control {
+    padding-right: 2.65rem;
+}
+.sn-pw-toggle {
+    position: absolute;
+    right: 0.35rem;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--sn-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+.sn-pw-toggle:hover {
+    color: var(--sn-ink);
+    background: var(--sn-surface-soft);
+}
+.sn-pw-toggle:focus-visible {
+    outline: 2px solid var(--sn-accent);
+    outline-offset: 1px;
+    color: var(--sn-ink);
+}
+
+/* Split Credit Card Expiry (MM / YY) */
+.sn-expiry-split {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+.sn-expiry-split .form-control {
+    text-align: center;
+    padding-left: 0.45rem;
+    padding-right: 0.45rem;
+}
+.sn-expiry-split.has-expiry-error .form-control {
+    border-color: #dc3545;
+}
+
+/* Promo Code Toggle Switch */
+.sn-promo-switch.form-check-input {
+    width: 2.45rem;
+    height: 1.3rem;
+    cursor: pointer;
+}
+.sn-promo-switch.form-check-input:checked {
+    background-color: #059669;
+    border-color: #059669;
+}
+.sn-promo-switch.form-check-input:focus {
+    box-shadow: 0 0 0 0.2rem var(--sn-focus-ring);
+}
+
 /* Drag & Drop Upload Zone */
 .sn-dropzone {
     border: 2px dashed var(--sn-border);

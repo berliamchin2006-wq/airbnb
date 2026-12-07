@@ -29,9 +29,9 @@
                                         <option value="US">US (+1)</option>
                                     </select>
                                 </div>
-                                <input asp-for="PhoneNumber" class="form-control" inputmode="tel" autocomplete="tel" placeholder="012-3456789 or +60 12-345 6789" data-phone-hint-target="regPhoneHint" />
+                                <input asp-for="PhoneNumber" class="form-control" inputmode="tel" autocomplete="tel" placeholder="12-3456789, 012-3456789, or +60 12-345 6789" data-phone-hint-target="regPhoneHint" />
                             </div>
-                            <div id="regPhoneHint" class="form-text small">Malaysia (+60): e.g. 012-3456789, 011-22334455, or +60 12-345 6789</div>
+                            <div id="regPhoneHint" class="form-text small">Malaysia (+60): e.g. 12-3456789, 012-3456789, or +60 12-345 6789</div>
                             <span asp-validation-for="PhoneCountry" class="text-danger small d-block"></span>
                             <span asp-validation-for="PhoneNumber" class="text-danger small d-block"></span>
                         </div>
@@ -50,13 +50,23 @@
                         </div>
                         <div class="col-md-6">
                             <label asp-for="Password" class="form-label small fw-semibold"></label>
-                            <input asp-for="Password" class="form-control" placeholder="Min 8 chars, A-z, 0-9, !@("@")" />
+                            <div class="sn-pw-wrap">
+                                <input asp-for="Password" class="form-control" placeholder="Min 8 chars, A-z, 0-9, !@("@")" />
+                                <button type="button" class="sn-pw-toggle" data-pw-toggle aria-label="Show password" aria-pressed="false" title="Show password">
+                                    <i class="bi bi-eye" aria-hidden="true"></i>
+                                </button>
+                            </div>
                             <div class="progress mt-2" style="height:5px"><div id="pwBar" class="progress-bar" style="width:0%"></div></div>
                             <span asp-validation-for="Password" class="text-danger small"></span>
                         </div>
                         <div class="col-md-6">
                             <label asp-for="ConfirmPassword" class="form-label small fw-semibold"></label>
-                            <input asp-for="ConfirmPassword" class="form-control" placeholder="Repeat password" />
+                            <div class="sn-pw-wrap">
+                                <input asp-for="ConfirmPassword" class="form-control" placeholder="Repeat password" />
+                                <button type="button" class="sn-pw-toggle" data-pw-toggle aria-label="Show password" aria-pressed="false" title="Show password">
+                                    <i class="bi bi-eye" aria-hidden="true"></i>
+                                </button>
+                            </div>
                             <span asp-validation-for="ConfirmPassword" class="text-danger small"></span>
                         </div>
                         <div class="col-12">

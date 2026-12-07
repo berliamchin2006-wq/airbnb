@@ -18,24 +18,25 @@
                 <div class="table-responsive">
                     <table class="table table-sm align-middle mb-0">
                         <thead class="small text-muted">
-                            <tr><th>Code</th><th>Discount</th><th>Min Spend</th><th>Usage</th><th>Expiry</th><th>Status</th><th></th></tr>
+                            <tr><th>Code</th><th>Discount</th><th>Min Spend</th><th>Usage</th><th>Expiry</th><th>Status</th><th class="text-end">Active</th></tr>
                         </thead>
                         <tbody>
                             @foreach (var c in Model.PromoCodes)
                             {
-                                <tr>
+                                <tr data-promo-row="@c.Id">
                                     <td class="font-monospace fw-bold">@c.Code<div class="small fw-normal text-muted font-sans">@c.Description</div></td>
                                     <td class="small fw-semibold">@(c.DiscountType == "Percent" ? $"{c.DiscountValue}%" : Helper.FormatMoney(c.DiscountValue))</td>
                                     <td class="small">@Helper.FormatMoney(c.MinSpend)</td>
                                     <td class="small">@c.CurrentUses / @c.MaxUses</td>
                                     <td class="small">@c.ExpiryDate.ToString("dd MMM yyyy")</td>
-                                    <td><span class="sn-status @(c.IsActive ? "sn-status-Verified" : "sn-status-Cancelled")">@(c.IsActive ? "Active" : "Disabled")</span></td>
+                                    <td><span class="sn-status @(c.IsActive ? "sn-status-Verified" : "sn-status-Cancelled")" data-promo-status>@((c.IsActive ? "Active" : "Disabled"))</span></td>
                                     <td class="text-end">
-                                        <form asp-action="TogglePromoCode" method="post">
-                                            @Html.AntiForgeryToken()
-                                            <input type="hidden" name="id" value="@c.Id" />
-                                            <button type="submit" class="btn btn-sm sn-btn-ghost">Toggle</button>
-                                        </form>
+                                        <div class="form-check form-switch d-inline-flex align-items-center justify-content-end mb-0">
+                                            <input class="form-check-input sn-promo-switch m-0" type="checkbox" role="switch"
+                                                   checked="@c.IsActive"
+                                                   data-promo-toggle="@c.Id"
+                                                   aria-label="Toggle promo code @c.Code active status" />
+                                        </div>
                                     </td>
                                 </tr>
                             }
@@ -46,4 +47,45 @@
         </div>
     </div>
 </div>
-@section Scripts { <partial name="_ValidationScriptsPartial" /> }
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <script>
+        document.querySelectorAll('[data-promo-toggle]').forEach(sw => {
+            sw.addEventListener('change', async () => {
+                const promoId = sw.dataset.promoToggle;
+                const previous = !sw.checked;
+                const row = sw.closest('[data-promo-row]');
+                const badge = row?.querySelector('[data-promo-status]');
+                sw.disabled = true;
+
+                try {
+                    const body = new URLSearchParams({ id: promoId });
+                    const res = await fetch('/Security/TogglePromoCode', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                            'Accept': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'RequestVerificationToken': window.getCsrfToken ? window.getCsrfToken() : ''
+                        },
+                        body: body.toString()
+                    });
+                    if (!res.ok) throw new Error('Toggle failed');
+                    const data = await res.json();
+                    if (!data || !data.ok) throw new Error('Invalid response');
+
+                    sw.checked = !!data.isActive;
+                    if (badge) {
+                        badge.textContent = data.statusText || (data.isActive ? 'Active' : 'Disabled');
+                        badge.classList.toggle('sn-status-Verified', !!data.isActive);
+                        badge.classList.toggle('sn-status-Cancelled', !data.isActive);
+                    }
+                } catch {
+                    sw.checked = previous;
+                } finally {
+                    sw.disabled = false;
+                }
+            });
+        });
+    </script>
+}

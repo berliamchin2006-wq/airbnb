@@ -34,7 +34,12 @@
                             <label asp-for="Password" class="form-label small fw-semibold"></label>
                             <a asp-action="ForgotPassword" class="small text-decoration-none sn-link-accent fw-medium">Forgot password?</a>
                         </div>
-                        <input asp-for="Password" class="form-control" placeholder="Enter your password" autocomplete="current-password" />
+                        <div class="sn-pw-wrap">
+                            <input asp-for="Password" class="form-control" placeholder="Enter your password" autocomplete="current-password" />
+                            <button type="button" class="sn-pw-toggle" data-pw-toggle aria-label="Show password" aria-pressed="false" title="Show password">
+                                <i class="bi bi-eye" aria-hidden="true"></i>
+                            </button>
+                        </div>
                         <span asp-validation-for="Password" class="text-danger small"></span>
                     </div>
 

@@ -60,19 +60,24 @@
                     </div>
                     <div class="row g-3">
                         <div class="col-6">
-                            <label asp-for="CardExpiry" class="form-label small fw-semibold"></label>
-                            <input asp-for="CardExpiry" class="form-control font-monospace" placeholder="12/29" autocomplete="cc-exp" data-val-required="Card expiry (MM/YY) is required." />
-                            <span asp-validation-for="CardExpiry" class="text-danger small"></span>
+                            <label for="cardExpMonth" class="form-label small fw-semibold">Expiry Date (MM / YY)</label>
+                            <div class="sn-expiry-split" id="cardExpirySplitWrap">
+                                <input asp-for="CardExpiryMonth" id="cardExpMonth" class="form-control font-monospace" placeholder="MM" maxlength="2" inputmode="numeric" autocomplete="cc-exp-month" aria-label="Expiry Month (MM)" data-val="false" />
+                                <span class="fw-bold text-muted" aria-hidden="true">/</span>
+                                <input asp-for="CardExpiryYear" id="cardExpYear" class="form-control font-monospace" placeholder="YY" maxlength="2" inputmode="numeric" autocomplete="cc-exp-year" aria-label="Expiry Year (YY)" data-val="false" />
+                            </div>
+                            <input type="hidden" asp-for="CardExpiry" id="cardExpiryCombined" data-val-required="Card expiry month and year (MM / YY) are required." />
+                            <span asp-validation-for="CardExpiry" class="text-danger small d-block mt-1"></span>
                         </div>
                         <div class="col-6">
                             <label asp-for="CardCvv" class="form-label small fw-semibold"></label>
-                            <input asp-for="CardCvv" class="form-control font-monospace" placeholder="123" maxlength="4" autocomplete="cc-csc" data-val="true" data-val-required="Card CVV is required." data-val-regex="CVV must be 3 or 4 digits." data-val-regex-pattern="^\d{3,4}$" />
+                            <input asp-for="CardCvv" id="cardCvvInput" class="form-control font-monospace" placeholder="123" maxlength="4" inputmode="numeric" autocomplete="cc-csc" data-val="true" data-val-required="Card CVV is required." data-val-regex="CVV must be 3 or 4 digits." data-val-regex-pattern="^\d{3,4}$" />
                             <span asp-validation-for="CardCvv" class="text-danger small"></span>
                         </div>
                     </div>
                     <details class="mt-3 small text-muted">
                         <summary style="cursor:pointer">Sandbox test card details</summary>
-                        <div class="sn-soft-box p-2 px-3 mt-2">Card: <code>4242 4242 4242 4242</code> · Expiry: <code>12/29</code> · CVV: <code>123</code></div>
+                        <div class="sn-soft-box p-2 px-3 mt-2">Card: <code>4242 4242 4242 4242</code> · Expiry: <code>12</code> / <code>29</code> · CVV: <code>123</code></div>
                     </details>
                 </div>
 
@@ -101,9 +106,9 @@
                                 <option value="US">US (+1)</option>
                             </select>
                         </div>
-                        <input asp-for="WalletPhone" class="form-control" inputmode="tel" autocomplete="tel" placeholder="012-3456789 or +60 12-345 6789" data-val-required="Please enter your eWallet mobile number." data-phone-hint-target="walletPhoneHint" />
+                        <input asp-for="WalletPhone" class="form-control" inputmode="tel" autocomplete="tel" placeholder="12-3456789, 012-3456789, or +60 12-345 6789" data-val-required="Please enter your eWallet mobile number." data-phone-hint-target="walletPhoneHint" />
                     </div>
-                    <div id="walletPhoneHint" class="form-text small">Malaysia (+60): e.g. 012-3456789, 011-22334455, or +60 12-345 6789</div>
+                    <div id="walletPhoneHint" class="form-text small">Malaysia (+60): e.g. 12-3456789, 012-3456789, or +60 12-345 6789</div>
                     <span asp-validation-for="WalletPhoneCountry" class="text-danger small d-block"></span>
                     <span asp-validation-for="WalletPhone" class="text-danger small d-block"></span>
                 </div>
@@ -168,7 +173,85 @@
         document.querySelectorAll('.pay-method').forEach(r => r.addEventListener('change', syncMethod));
         syncMethod();
 
+        // Split Expiry Date ([ MM ] / [ YY ]) with 2-digit auto-focus jump, Backspace return & paste support
+        const expMonthEl = document.getElementById('cardExpMonth');
+        const expYearEl = document.getElementById('cardExpYear');
+        const expCombinedEl = document.getElementById('cardExpiryCombined');
+        const expWrapEl = document.getElementById('cardExpirySplitWrap');
+
+        if (expMonthEl && expYearEl && expCombinedEl) {
+            // Hydrate split boxes if returning with an existing combined CardExpiry value
+            if (!expMonthEl.value && !expYearEl.value && expCombinedEl.value.includes('/')) {
+                const parts = expCombinedEl.value.split('/');
+                expMonthEl.value = (parts[0] || '').replace(/\D/g, '').slice(0, 2);
+                expYearEl.value = (parts[1] || '').replace(/\D/g, '').slice(0, 2);
+            }
+
+            function syncCombinedExpiry(triggerValidate) {
+                const mm = expMonthEl.value.replace(/\D/g, '').slice(0, 2);
+                const yy = expYearEl.value.replace(/\D/g, '').slice(0, 2);
+                expCombinedEl.value = (!mm && !yy) ? '' : `${mm}/${yy}`;
+                if (triggerValidate && window.jQuery) {
+                    const validator = jQuery('#checkoutForm').data('validator');
+                    if (validator) {
+                        const ok = validator.element(expCombinedEl);
+                        expWrapEl?.classList.toggle('has-expiry-error', !ok);
+                    }
+                }
+            }
+
+            expMonthEl.addEventListener('input', () => {
+                expMonthEl.value = expMonthEl.value.replace(/\D/g, '').slice(0, 2);
+                syncCombinedExpiry(expCombinedEl.classList.contains('input-validation-error') || expYearEl.value.length === 2);
+                if (expMonthEl.value.length === 2) {
+                    expYearEl.focus();
+                    expYearEl.select();
+                }
+            });
+
+            expMonthEl.addEventListener('blur', () => {
+                if (expMonthEl.value.length === 1 && expMonthEl.value >= '1' && expMonthEl.value <= '9') {
+                    expMonthEl.value = '0' + expMonthEl.value;
+                }
+                syncCombinedExpiry(expYearEl.value.length > 0 || expCombinedEl.classList.contains('input-validation-error'));
+            });
+
+            expMonthEl.addEventListener('paste', (e) => {
+                const text = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+                const digits = text.replace(/\D/g, '');
+                if (digits.length >= 3) {
+                    e.preventDefault();
+                    expMonthEl.value = digits.slice(0, 2);
+                    expYearEl.value = digits.slice(2, 4);
+                    syncCombinedExpiry(true);
+                    (digits.length >= 4 ? document.getElementById('cardCvvInput') : expYearEl)?.focus();
+                }
+            });
+
+            expYearEl.addEventListener('input', () => {
+                expYearEl.value = expYearEl.value.replace(/\D/g, '').slice(0, 2);
+                syncCombinedExpiry(expYearEl.value.length === 2 || expCombinedEl.classList.contains('input-validation-error'));
+            });
+
+            expYearEl.addEventListener('keydown', (e) => {
+                if (e.key === 'Backspace' && expYearEl.value.length === 0) {
+                    e.preventDefault();
+                    expMonthEl.focus();
+                }
+            });
+
+            expYearEl.addEventListener('blur', () => {
+                syncCombinedExpiry(expMonthEl.value.length > 0 || expYearEl.value.length > 0);
+            });
+
+            syncCombinedExpiry(false);
+        }
+
         document.getElementById('checkoutForm')?.addEventListener('submit', function () {
+            if (expCombinedEl && expWrapEl && window.jQuery && jQuery(this).data('validator')) {
+                const expiryOk = jQuery(this).validate().element(expCombinedEl);
+                expWrapEl.classList.toggle('has-expiry-error', !expiryOk);
+            }
             const btn = document.getElementById('paySubmitBtn');
             if (btn && (!window.jQuery || jQuery(this).valid())) {
                 btn.disabled = true;

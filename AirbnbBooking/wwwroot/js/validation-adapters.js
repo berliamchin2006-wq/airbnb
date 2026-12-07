@@ -80,16 +80,36 @@
     // 5. [ValidCardExpiry]
     $.validator.addMethod('validcardexpiry', function (value, element) {
         if (this.optional(element) || !value || !value.trim()) return true;
-        const m = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(value.trim());
-        if (!m) return false;
+        const m = /^(\d{1,2})\/(\d{1,2})$/.exec(value.trim());
+        if (!m) {
+            element.setAttribute('data-expiry-msg', 'Enter both 2-digit month (01–12) and 2-digit year (YY).');
+            return false;
+        }
         const month = parseInt(m[1], 10);
+        if (isNaN(month) || month < 1 || month > 12) {
+            element.setAttribute('data-expiry-msg', 'Expiry month must be between 01 and 12.');
+            return false;
+        }
+        if (m[2].length !== 2) {
+            element.setAttribute('data-expiry-msg', 'Enter a 2-digit expiry year (e.g. 29).');
+            return false;
+        }
         const year = 2000 + parseInt(m[2], 10);
         const expiryEnd = new Date(year, month, 0); // last day of expiry month
         const now = new Date();
         const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        return expiryEnd >= today;
+        if (expiryEnd < today) {
+            element.setAttribute('data-expiry-msg', 'This card has already expired.');
+            return false;
+        }
+        element.removeAttribute('data-expiry-msg');
+        return true;
+    }, function (params, element) {
+        return element.getAttribute('data-expiry-msg') || 'Expiry date must follow MM/YY format and not be expired.';
     });
-    $.validator.unobtrusive.adapters.addBool('validcardexpiry');
+    $.validator.unobtrusive.adapters.add('validcardexpiry', [], function (options) {
+        options.rules['validcardexpiry'] = true;
+    });
 
     // 6. [ValidUploadFile] (single & multiple file inputs: extension + max byte size)
     $.validator.addMethod('validuploadfile', function (value, element, params) {
@@ -119,9 +139,9 @@
     // 7. [CountryPhone] (MY +60, SG +65, US +1)
     const PHONE_META = {
         MY: {
-            placeholder: '012-3456789 or +60 12-345 6789',
-            hint: 'Malaysia (+60): e.g. 012-3456789, 011-22334455, or +60 12-345 6789',
-            error: 'Enter a valid Malaysia (+60) number, e.g. 012-3456789 or +60 12-345 6789.'
+            placeholder: '12-3456789, 012-3456789, or +60 12-345 6789',
+            hint: 'Malaysia (+60): e.g. 12-3456789, 012-3456789, or +60 12-345 6789',
+            error: 'Enter a valid Malaysia (+60) number, e.g. 12-3456789, 012-3456789, or +60 12-345 6789.'
         },
         SG: {
             placeholder: '8123 4567 or +65 9123 4567',
@@ -160,6 +180,8 @@
                 digits = '0' + digits.slice(2);
             } else if (digits.startsWith('60') && (digits.length === 11 || digits.length === 12 || (digits.length === 10 && /^[3-9]$/.test(digits[2])))) {
                 digits = '0' + digits.slice(2);
+            } else if (!digits.startsWith('0')) {
+                digits = '0' + digits;
             }
             if (!/^(011\d{8}|015\d{8}|01[02346789]\d{7}|0[3-9]\d{7,8})$/.test(digits)) {
                 return { ok: false, message: PHONE_META.MY.error };
@@ -237,18 +259,21 @@
         });
     }
 
-    // Ensure custom-styled hidden file inputs (e.g. avatar button, drag-and-drop zone) validate immediately & on submit
+    // 8. [PersonName] (letters, spaces, and Malaysian name punctuation ' - . / @ — no numbers)
+    $.validator.addMethod('personname', function (value, element) {
+        if (this.optional(element) || !value || !value.trim()) return true;
+        const trimmed = value.trim();
+        if (/\p{Nd}/u.test(trimmed)) return false;
+        return /^[\p{L}\p{M}][\p{L}\p{M}\s'.\-/@]*$/u.test(trimmed);
+    });
+    $.validator.unobtrusive.adapters.addBool('personname');
+
+    // Ensure custom-styled hidden file inputs, enhanced selects, and split-expiry hidden field validate immediately & on submit
     $(function () {
-        $('form').has('[data-val-validuploadfile]').each(function () {
+        $('form').has('[data-val-validuploadfile], .sn-select-native, [data-val-validcardexpiry]').each(function () {
             const v = $(this).data('validator');
             if (v) {
-                v.settings.ignore = ':hidden:not([data-val-validuploadfile]):not(.sn-select-native)';
-            }
-        });
-        $('form').has('.sn-select-native').each(function () {
-            const v = $(this).data('validator');
-            if (v && (!v.settings.ignore || v.settings.ignore === ':hidden')) {
-                v.settings.ignore = ':hidden:not(.sn-select-native)';
+                v.settings.ignore = ':hidden:not([data-val-validuploadfile]):not(.sn-select-native):not([data-val-validcardexpiry])';
             }
         });
         $(document).on('change', 'input[type="file"][data-val-validuploadfile]', function () {

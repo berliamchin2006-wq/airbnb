@@ -311,6 +311,24 @@ namespace AirbnbBooking.Controllers
             if (code == null) return NotFound();
             code.IsActive = !code.IsActive;
             await _db.SaveChangesAsync();
+
+            _helper.LogAudit(_db, _helper.GetCurrentUserId(), _helper.GetCurrentUserEmail(), "Payment", "PromoCodeToggled",
+                $"Set promo code {code.Code} status to {(code.IsActive ? "Active" : "Disabled")}.", "Info", "PromoCode", code.Id);
+
+            bool wantsJson = Request.Headers.Accept.ToString().Contains("application/json", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(Request.Headers["X-Requested-With"], "XMLHttpRequest", StringComparison.OrdinalIgnoreCase);
+            if (wantsJson)
+            {
+                return Json(new
+                {
+                    ok = true,
+                    id = code.Id,
+                    code = code.Code,
+                    isActive = code.IsActive,
+                    statusText = code.IsActive ? "Active" : "Disabled"
+                });
+            }
+
             TempData["Success"] = $"Promo code {code.Code} is now {(code.IsActive ? "Active" : "Disabled")}.";
             return RedirectToAction(nameof(PromoCodes));
         }
